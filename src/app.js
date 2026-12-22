@@ -12,7 +12,9 @@
 
   var TOOLS = ["toolRect", "toolEllipse", "toolGap", "toolBody", "toolCrop"];
   var base = document.createElement("canvas"), bctx = base.getContext("2d");
-  var MARK = "#ff4a2b", MARK2 = "#ffd23f", CAND = "#4fd1ff";
+  // red is the cut line only; tape yellow marks what was measured; white is the one under the pointer
+  var MARK = "#ff4a2b", MARK2 = "#f3c91f", HOT = "#ffffff", CAND = "#7fdcff";
+  var NUMFONT = '"Barlow Condensed", "DIN Condensed", "Arial Narrow", sans-serif';
   var S = {
     w: 0, h: 0, kind: "none", name: "还原尺", isDemo: false,
     p: { y0: 0, y1: 0, k: 1, kx: 1, ramp: 0 }, tiltC: 0, toBottom: true, adoptedX: null,
@@ -42,7 +44,7 @@
     ctx.restore();
   }
   function label(ctx, text, x, y, color, size) {
-    ctx.save(); ctx.font = "600 " + size + "px ui-monospace, Menlo, Consolas, monospace";
+    ctx.save(); ctx.font = "600 " + size * 1.15 + "px " + NUMFONT + ', "PingFang SC", "Microsoft YaHei", sans-serif';
     var w = ctx.measureText(text).width, pad = size * 0.35;
     x = clamp(x, 0, S.w - w - 2 * pad); y = clamp(y, size + 2 * pad, S.h);
     ctx.fillStyle = "rgba(0,0,0,.72)"; ctx.fillRect(x, y - size - pad, w + 2 * pad, size + 2 * pad);
@@ -182,7 +184,7 @@
       label(vctx, String.fromCharCode(65 + i), c.x, c.y - 2 * ds, CAND, fs);
     });
     S.ev.forEach(function (e, i) {
-      var hot = S.hover === "e" + e.id || S.adopted === e.id, col = hot ? MARK2 : MARK, n = String(i + 1);
+      var hot = S.hover === "e" + e.id, col = hot ? HOT : S.adopted === e.id ? MARK2 : "#b39a3a", n = String(i + 1);
       if (e.kind === "box") {
         halo(vctx, function (x) { drawBoxShape(x, e.box, e.shape); }, col, lw);
         label(vctx, n, e.box.x, e.box.y - 2 * ds, col, fs);
@@ -239,27 +241,30 @@
     }
   }
   function drawRuler() {
-    var cssH = parseFloat(view.style.height) || 0, cssW = 34, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cssH = parseFloat(view.style.height) || 0, cssW = 40, dpr = Math.min(2, window.devicePixelRatio || 1);
     ruler.style.width = cssW + "px"; ruler.style.height = cssH + "px";
     ruler.width = Math.round(cssW * dpr); ruler.height = Math.max(1, Math.round(cssH * dpr));
     rctx.setTransform(dpr, 0, 0, dpr, 0, 0); rctx.clearRect(0, 0, cssW, cssH);
     if (!S.h) return;
     var sc = cssH / S.h, step = sc > 0.9 ? 50 : sc > 0.45 ? 100 : 200;
-    rctx.strokeStyle = "rgba(201,207,218,.55)"; rctx.fillStyle = "rgba(201,207,218,.85)"; rctx.lineWidth = 1;
-    rctx.font = "9px ui-monospace, Menlo, Consolas, monospace"; rctx.textBaseline = "middle"; rctx.textAlign = "right";
+    // a tailor's tape held against the picture: yellow, black ticks, one number per `step` rows
+    rctx.fillStyle = "#f3c91f"; rctx.fillRect(0, 0, cssW, cssH);
+    rctx.fillStyle = "rgba(0,0,0,.14)"; rctx.fillRect(0, 0, 1.5, cssH);
+    rctx.strokeStyle = "#17170f"; rctx.fillStyle = "#17170f"; rctx.lineWidth = 1;
+    rctx.font = "600 12px " + NUMFONT; rctx.textBaseline = "middle"; rctx.textAlign = "right";
     for (var y = 0; y <= S.h; y += step / 5) {
       var major = Math.round(y) % step === 0, py = Math.round(y * sc) + 0.5;
-      rctx.beginPath(); rctx.moveTo(cssW - (major ? 9 : 4), py); rctx.lineTo(cssW, py); rctx.stroke();
-      if (major && y > 0 && py < cssH - 6) rctx.fillText(String(Math.round(y)), cssW - 11, py);
+      rctx.beginPath(); rctx.moveTo(cssW - (major ? 10 : 5), py); rctx.lineTo(cssW, py); rctx.stroke();
+      if (major && y > 0 && py < cssH - 7) rctx.fillText(String(Math.round(y)), cssW - 12, py + 0.5);
     }
-    rctx.fillStyle = MARK;
+    rctx.fillStyle = "#d6331f";
     [S.p.y0].concat(S.p.ramp > 0 ? [Math.min(S.p.y1, S.p.y0 + S.p.ramp)] : [], S.toBottom ? [] : [S.p.y1]).forEach(function (yy) {
-      var q = yy * sc; rctx.beginPath(); rctx.moveTo(cssW, q); rctx.lineTo(cssW - 8, q - 5); rctx.lineTo(cssW - 8, q + 5); rctx.closePath(); rctx.fill();
+      var q = yy * sc; rctx.beginPath(); rctx.moveTo(cssW, q); rctx.lineTo(cssW - 9, q - 6); rctx.lineTo(cssW - 9, q + 6); rctx.closePath(); rctx.fill();
     });
   }
   function layout() {
     if (!S.w) return;
-    var views = $("views"), avail = views.clientWidth, gap = 14, rw = 34;
+    var views = $("views"), avail = views.clientWidth, gap = 14, rw = 40;
     var two = avail >= 520;
     var colW = two ? (avail - gap - rw) / 2 : avail - rw;
     var maxH = clamp(window.innerHeight * 0.74, 320, 760);
@@ -839,6 +844,8 @@
   stage.addEventListener("dragleave", function () { stage.classList.remove("drop"); });
   stage.addEventListener("drop", function (e) { e.preventDefault(); stage.classList.remove("drop"); openFile(e.dataTransfer.files[0]); });
   window.addEventListener("resize", function () { layout(); renderView(); });
+  // numbers on the tape and on the picture are drawn with a web font: draw again once it has arrived
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (S.w) { layout(); renderView(); } });
 
   /* ------------------------------------------------------------ export */
   function saveBlob(blob, filename) {

@@ -6,136 +6,188 @@
 <title>还原尺</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
 <style>
 :root {
-  /* layout idea: a measuring bench. Dark viewing stage on the left with a pixel ruler,
-     a narrow instrument panel on the right; vermilion is reserved for measurement marks. */
-  --bg: #eceef2;
-  --panel: #f8f9fb;
-  --ink: #161920;
-  --muted: #5a6270;
-  --line: #d3d8e0;
-  --accent: #d2341c;
-  --accent-ink: #ffffff;
-  --stage: #1b1e25;
-  --stage-ink: #c9cfda;
-  --good: #1d7a4c;
-  --warn: #a35f00;
-  --chip: #e3e7ee;
+  /* layout idea: a cutting mat with a tailor's tape. The photo lies on a deep green mat with the
+     tape (the pixel ruler) held against its edge; one quiet instrument column on the right.
+     Tape yellow marks what was measured, red is only ever the cut line. */
+  --paper: #eef0ea;
+  --panel: #fafbf7;
+  --ink: #16211c;
+  --muted: #5c6a62;
+  --line: #d3d9d0;
+  --mat: #1f3d33;
+  --mat-ink: #d5e3da;
+  --mat-rule: rgba(255, 255, 255, .055);
+  --tape: #f3c91f;
+  --tape-ink: #17170f;
+  --cut: #d6331f;
+  --good: #1f7a4d;
+  --warn: #8f5a00;
+  --chip: #e2e7df;
   --font-display: "ZCOOL QingKe HuangYou", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-  --font-num: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-num: "Barlow Condensed", "DIN Condensed", "Arial Narrow", "PingFang SC", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #121418; --panel: #1a1d24; --ink: #e7e9ee; --muted: #98a1b0; --line: #2c313b;
-    --accent: #ff5b3d; --accent-ink: #1a0b07; --stage: #0b0c10; --stage-ink: #aab2c0;
-    --good: #4ec48a; --warn: #e0a040; --chip: #262b35;
+    --paper: #0f1512; --panel: #161e1a; --ink: #e4eae5; --muted: #93a199; --line: #2a342f;
+    --mat: #0c1a15; --mat-ink: #c3d3c9; --mat-rule: rgba(255, 255, 255, .04);
+    --tape: #f3c91f; --tape-ink: #17170f; --cut: #ff5a45; --good: #58c690; --warn: #e3a63c; --chip: #222c27;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #121418; --panel: #1a1d24; --ink: #e7e9ee; --muted: #98a1b0; --line: #2c313b;
-  --accent: #ff5b3d; --accent-ink: #1a0b07; --stage: #0b0c10; --stage-ink: #aab2c0;
-  --good: #4ec48a; --warn: #e0a040; --chip: #262b35;
+  --paper: #0f1512; --panel: #161e1a; --ink: #e4eae5; --muted: #93a199; --line: #2a342f;
+  --mat: #0c1a15; --mat-ink: #c3d3c9; --mat-rule: rgba(255, 255, 255, .04);
+  --tape: #f3c91f; --tape-ink: #17170f; --cut: #ff5a45; --good: #58c690; --warn: #e3a63c; --chip: #222c27;
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }
-body { background: var(--bg); color: var(--ink); font: 14px/1.55 var(--font-body); padding: 18px 20px 28px; }
+body { background: var(--paper); color: var(--ink); font: 14px/1.6 var(--font-body); padding: 20px 24px 32px; }
 button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--cut); outline-offset: 2px; }
+input[type=file] { display: none; }
 
-.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-bottom: 14px; }
-.top h1 { font: 400 40px/1 var(--font-display); letter-spacing: .06em; margin: 0; }
-.top h1 span { color: var(--accent); }
-.lede { margin: 0; max-width: 46em; color: var(--muted); text-wrap: balance; }
-.privacy { margin: 0 0 0 auto; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+/* ---- header */
+.top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 22px; margin-bottom: 16px; }
+.top h1 { font: 400 38px/1 var(--font-display); letter-spacing: .08em; margin: 0; }
+.lede { margin: 0; max-width: 40em; color: var(--muted); text-wrap: balance; }
+.open { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.privacy { margin: 0; flex-basis: 100%; text-align: right; font-size: 12px; color: var(--muted); }
 
-.bench { display: grid; grid-template-columns: minmax(0, 1fr) 348px; gap: 16px; align-items: start; }
-@media (max-width: 900px) { .bench { grid-template-columns: minmax(0, 1fr); } .privacy { margin-left: 0; } }
+/* ---- bench */
+.bench { display: grid; grid-template-columns: minmax(0, 1fr) 356px; gap: 18px; align-items: start; }
+@media (max-width: 900px) {
+  body { padding: 16px 16px 28px; }
+  .top { grid-template-columns: minmax(0, 1fr); }
+  .open { justify-content: flex-start; }
+  .privacy { text-align: left; }
+  .bench { grid-template-columns: minmax(0, 1fr); }
+}
 
-.stage { background: var(--stage); color: var(--stage-ink); border-radius: 10px; padding: 12px 14px 14px; min-width: 0; }
-.stage.drop { outline: 2px dashed var(--accent); outline-offset: -6px; }
+/* ---- the mat */
+.stage {
+  background-color: var(--mat); color: var(--mat-ink); border-radius: 6px; padding: 14px 16px 16px; min-width: 0;
+  /* the printed grid of a cutting mat: a fine square every 24 px, a heavier one every 120 px */
+  background-image:
+    linear-gradient(var(--mat-rule) 1px, transparent 1px), linear-gradient(90deg, var(--mat-rule) 1px, transparent 1px),
+    linear-gradient(var(--mat-rule) 1px, transparent 1px), linear-gradient(90deg, var(--mat-rule) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+}
+.stage.drop { outline: 2px dashed var(--tape); outline-offset: -6px; }
 .views { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: center; }
-.fig { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.fig figcaption { font-size: 12px; letter-spacing: .04em; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.fig figcaption b { color: #fff; font-weight: 600; }
-.viewwrap { display: flex; align-items: flex-start; }
+.fig { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.fig figcaption { font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 22px; }
+.fig figcaption b { color: #fff; font-weight: 600; font-size: 13px; }
+.viewwrap { display: flex; align-items: flex-start; align-self: flex-start; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
 #ruler { flex: none; display: block; }
 #view { display: block; touch-action: none; cursor: crosshair; background: #000; }
-#out { display: block; background: #000; margin-left: 0; }
-.tag { font-size: 11px; padding: 1px 7px; border-radius: 3px; background: rgba(255,255,255,.1); color: #dfe4ec; }
-.tag.demo { background: var(--accent); color: var(--accent-ink); }
+#out { display: block; align-self: flex-start; background: #000; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 2px; background: rgba(255, 255, 255, .1); color: var(--mat-ink); }
+.tag.demo { background: var(--tape); color: var(--tape-ink); }
 
-.hint { margin-top: 10px; min-height: 22px; font-size: 13px; color: #e9edf3; }
-.hint.warn { color: #ffc266; }
+.hint { margin-top: 12px; min-height: 22px; max-width: 70em; font-size: 13px; color: #eef4f0; }
+.hint.warn { color: #ffd27a; }
 .transport { margin-top: 8px; display: flex; gap: 10px; align-items: center; }
-.transport input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
-.transport .t { font: 12px var(--font-num); font-variant-numeric: tabular-nums; }
-.transport button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); color: #fff; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+.transport input[type=range] { flex: 1; min-width: 0; }
+.transport .t { font: 500 14px var(--font-num); font-variant-numeric: tabular-nums; }
+.transport button { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .22); color: #fff; border-radius: 4px; padding: 4px 12px; cursor: pointer; }
 
-.panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-.card h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .08em; color: var(--muted); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.card h2 small { font-weight: 400; letter-spacing: 0; }
+/* ---- the instrument column: one surface, sections parted by a rule */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.sec { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sec + .sec { border-top: 1px solid var(--line); }
+.sec h2 { margin: 0; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sec h2 small { font-weight: 400; font-size: 12px; color: var(--muted); }
 
-.readout { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.kbig { font: 400 62px/0.9 var(--font-display); color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
-.kbig small { font-size: 22px; color: var(--muted); margin-right: 6px; }
-.kmeta { flex: 1; min-width: 150px; font-size: 13px; }
+.readout { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.kbig { font: 600 68px/0.82 var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.kbig small { font-size: 30px; font-weight: 500; color: var(--cut); margin-right: 4px; }
+.kmeta { flex: 1; min-width: 150px; font-size: 13px; line-height: 1.5; }
 .kmeta .src { color: var(--muted); font-size: 12px; }
-.state { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); margin-bottom: 3px; }
-.state.backed { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
-.state.prior { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.state { display: inline-block; font-size: 11px; padding: 0 7px; border-radius: 2px; background: var(--chip); color: var(--muted); margin-bottom: 4px; }
+.state.backed { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
+.state.prior { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 
+/* sliders: a ruled line with a tape-yellow tab */
+input[type=range] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; margin: 0; cursor: pointer; --track: var(--ink); }
+input[type=range]::-webkit-slider-runnable-track { height: 2px; background: var(--track); }
+input[type=range]::-moz-range-track { height: 2px; background: var(--track); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 20px; margin-top: -9px; border-radius: 2px; background: var(--tape); border: 1.5px solid var(--tape-ink); }
+input[type=range]::-moz-range-thumb { width: 11px; height: 17px; border-radius: 2px; background: var(--tape); border: 1.5px solid var(--tape-ink); }
+.stage input[type=range] { --track: var(--mat-ink); }
+.kslide { display: flex; flex-direction: column; }
+.kslide input { width: 100%; }
+/* the scale under the factor slider: a tick every 0.1 from 0.6 to 2.4 (the slider's own range) */
+.scale { position: relative; height: 22px; margin: 0 7px;
+  background: repeating-linear-gradient(90deg, var(--muted) 0, var(--muted) 1px, transparent 1px, transparent calc(100% / 18)) top left / 100% 5px no-repeat; }
+.scale span { position: absolute; top: 6px; transform: translateX(-50%); font: 500 13px/1 var(--font-num); color: var(--muted); }
+.scale::after { content: ""; position: absolute; right: 0; top: 0; width: 1px; height: 5px; background: var(--muted); }
+.scale span::before { content: ""; position: absolute; left: 50%; top: -6px; width: 1px; height: 8px; background: var(--ink); }
+
+.fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; }
+.fields label, .row label { color: var(--muted); font-size: 13px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.row label { color: var(--muted); font-size: 12px; }
-.row .sub { color: var(--muted); font-size: 11px; flex: 1; min-width: 140px; }
-.row input[type=range] { flex: 1; min-width: 90px; accent-color: var(--accent); }
-.num { width: 76px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 13px var(--font-num); font-variant-numeric: tabular-nums; }
-select.num { width: auto; font-family: var(--font-body); }
-.check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
-.check input { accent-color: var(--accent); }
+.row input[type=range] { flex: 1; min-width: 90px; }
+.num { width: 78px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font: 500 16px/1.4 var(--font-num); font-variant-numeric: tabular-nums; text-align: right; }
+.num:hover { border-color: var(--muted); }
+select.num { width: auto; max-width: 100%; font: 13px/1.6 var(--font-body); text-align: left; }
+.check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink); }
+.check input { accent-color: var(--ink); }
 
-.btn { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 6px 10px; cursor: pointer; font-size: 13px; text-align: left; }
-.btn:hover { border-color: var(--muted); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; text-align: center; }
-.btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* ---- buttons */
+.btn { border: 1px solid var(--line); background: var(--paper); border-radius: 4px; padding: 7px 12px; cursor: pointer; font-size: 13px; text-align: left; }
+.btn:hover { border-color: var(--ink); }
+.btn.primary { background: var(--tape); color: var(--tape-ink); border-color: var(--tape-ink); font-weight: 600; text-align: center; }
+.btn.primary:hover { filter: brightness(1.05); }
+.btn.block { text-align: center; }
+.btn.on { background: var(--tape); color: var(--tape-ink); border-color: var(--tape-ink); }
+.btn.on small { color: var(--tape-ink); }
 .btn[disabled] { opacity: .5; cursor: not-allowed; }
 .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.tools .btn small { display: block; color: var(--muted); font-size: 11px; line-height: 1.3; }
+.tools .btn small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; margin-top: 1px; }
 .wide { grid-column: 1 / -1; }
 
-.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.item.adopted { border-color: var(--accent); }
-.item .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--panel); font: 11px/20px var(--font-num); text-align: center; }
-.item.cand .n { background: transparent; color: var(--ink); border: 1px dashed var(--muted); line-height: 18px; }
+/* ---- evidence and candidates */
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.list:empty { display: none; }
+.item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 0 9px 10px; border-left: 3px solid transparent; }
+.item + .item { border-top: 1px solid var(--line); }
+.item.adopted { border-left-color: var(--tape); background: color-mix(in srgb, var(--tape) 10%, transparent); }
+/* the same tag that sits on the picture: dark, with the mark's colour */
+.item .n { width: 20px; height: 20px; border-radius: 2px; background: #10140f; color: var(--tape); font: 600 14px/20px var(--font-num); text-align: center; }
+.item.cand .n { color: #7fdcff; }
 .item .what { font-size: 13px; overflow-wrap: anywhere; }
-.item .what small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.item .kv { font: 600 15px var(--font-num); font-variant-numeric: tabular-nums; color: var(--accent); }
-.item .acts { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
-.mini { font-size: 12px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; white-space: nowrap; }
-.mini:hover { border-color: var(--accent); }
+.item .what small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.item .kv { font: 600 19px/1.1 var(--font-num); font-variant-numeric: tabular-nums; }
+.item .acts { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; padding-right: 2px; }
+.mini { font-size: 12px; padding: 2px 9px; border-radius: 3px; border: 1px solid var(--line); background: var(--paper); cursor: pointer; white-space: nowrap; }
+.mini:hover { border-color: var(--ink); }
 .mini.x { border: none; background: none; color: var(--muted); padding: 0 4px; }
-.empty { color: var(--muted); font-size: 12.5px; margin: 0; }
-.fine { color: var(--muted); font-size: 12px; margin: 0; }
+.mini.x:hover { color: var(--cut); }
+.empty { color: var(--muted); font-size: 13px; margin: 0; }
+.fine { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; }
 .fine b { color: var(--ink); font-weight: 600; }
 details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
-details ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
-input[type=file] { display: none; }
+details ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
 
 </style>
 </head>
 <body>
 <header class="top">
-  <h1>还原<span>尺</span></h1>
-  <p class="lede">拉腿特效把画面下半截整条拉长，背景也跟着变形。在画面里找一把尺子，量出拉了多少倍，再压回去。</p>
-  <p class="privacy">文件只在本机浏览器里处理，不上传</p>
+  <h1>还原尺</h1>
+  <p class="lede">拉腿滤镜把画面下半截拉长，背景也跟着变形。拿背景当尺子，量出拉了多少，再压回去。</p>
+  <div class="open">
+    <button type="button" class="btn primary" id="openBtn">打开图片或视频</button>
+    <button type="button" class="btn" id="demoBtn">载入示例</button>
+    <input type="file" id="file" accept="image/*,video/*">
+    <p class="privacy">文件只在你的浏览器里处理，不上传</p>
+  </div>
 </header>
 
 <main class="bench">
@@ -159,7 +211,7 @@ input[type=file] { display: none; }
   </section>
 
   <aside class="panel">
-    <section class="card">
+    <section class="sec">
       <div class="readout">
         <div class="kbig" id="kBig"><small>×</small>1.00</div>
         <div class="kmeta">
@@ -168,39 +220,40 @@ input[type=file] { display: none; }
           <div class="src" id="kSrc"></div>
         </div>
       </div>
-      <div class="row">
-        <label for="kRange">拉伸倍数</label>
-        <input type="range" id="kRange" min="0.6" max="2.4" step="0.005" value="1">
-        <input class="num" type="number" id="kNum" min="0.4" max="4" step="0.01" value="1.00" aria-label="拉伸倍数">
+      <div class="kslide">
+        <input type="range" id="kRange" min="0.6" max="2.4" step="0.005" value="1" aria-label="拉伸倍数">
+        <div class="scale" aria-hidden="true"><span style="left:22.22%">1.0</span><span style="left:50%">1.5</span><span style="left:77.78%">2.0</span></div>
       </div>
-      <div class="row">
-        <label for="kxRange">横向倍数</label>
-        <input type="range" id="kxRange" min="0.7" max="1.2" step="0.005" value="1">
-        <input class="num" type="number" id="kxNum" min="0.5" max="1.6" step="0.01" value="1.00" aria-label="横向倍数：现在的宽度除以真实宽度">
-      </div>
-      <div class="row">
-        <label for="y0Num">分界线 y</label>
+      <div class="fields">
+        <label for="kNum">拉伸倍数</label>
+        <input class="num" type="number" id="kNum" min="0.4" max="4" step="0.01" value="1.00">
+        <label for="y0Num">分界线在第几行</label>
         <input class="num" type="number" id="y0Num" min="0" step="1" value="0">
-        <label class="check"><input type="checkbox" id="toBottom" checked>拉到画面底部</label>
-        <input class="num" type="number" id="y1Num" min="0" step="1" value="0" aria-label="拉伸带下边界 y" hidden>
-      </div>
-      <div class="row">
-        <label for="rampNum">渐变段 px</label>
+        <label for="rampNum">渐变段，多少行</label>
         <input class="num" type="number" id="rampNum" min="0" step="1" value="0" aria-describedby="rampHelp">
-        <small class="sub" id="rampHelp">0 是一刀切；大于 0 表示从分界线起，经过这么多行才拉满</small>
       </div>
+      <p class="fine" id="rampHelp">渐变段填 0 是从分界线起一刀切；大于 0 表示从分界线往下，经过这么多行才拉满。</p>
       <div class="row">
-        <button type="button" class="btn primary" id="openBtn">打开图片或视频</button>
-        <button type="button" class="btn" id="demoBtn">载入示例</button>
-        <input type="file" id="file" accept="image/*,video/*">
+        <label class="check"><input type="checkbox" id="toBottom" checked>一直拉到画面底部</label>
+        <input class="num" type="number" id="y1Num" min="0" step="1" value="0" aria-label="拉伸到第几行为止" hidden>
       </div>
+      <div class="row kx">
+        <label for="kxRange">横向倍数</label>
+        <input type="range" id="kxRange" min="0.7" max="1.2" step="0.005" value="1" aria-describedby="kxHelp">
+        <input class="num" type="number" id="kxNum" min="0.5" max="1.6" step="0.01" value="1.00" aria-label="横向倍数">
+      </div>
+      <p class="fine" id="kxHelp">现在的宽度除以真实宽度。小于 1 表示整幅被压窄了。</p>
     </section>
 
-    <section class="card">
-      <h2>找参照物</h2>
-      <button type="button" class="btn primary" id="autoBtn">一键估计：分界线、人体、参照物</button>
+    <section class="sec">
+      <h2>自动估计</h2>
+      <button type="button" class="btn primary block" id="autoBtn">一键估计：分界线、人体、参照物</button>
+      <button type="button" class="btn block" id="scanBtn">只按当前分界线找参照物</button>
       <p class="fine" id="poseState">人体识别：第一次点“一键估计”时加载模型</p>
-      <button type="button" class="btn" id="scanBtn" style="text-align:center">只按当前分界线找参照物</button>
+    </section>
+
+    <section class="sec">
+      <h2>自己量</h2>
       <div class="tools">
         <button type="button" class="btn" id="toolRect" data-mode="rect">框一个方形<small>插座、瓷砖、正对镜头的方块</small></button>
         <button type="button" class="btn" id="toolEllipse" data-mode="ellipse">框一个圆<small>球体最可靠</small></button>
@@ -222,7 +275,7 @@ input[type=file] { display: none; }
       <ul class="list" id="candList" aria-label="候选参照物"></ul>
     </section>
 
-    <section class="card">
+    <section class="sec">
       <h2>依据 <small id="evCount"></small></h2>
       <ul class="list" id="evList"></ul>
       <p class="empty" id="evEmpty">还没有依据。先把分界线拖到胯部附近，再找参照物。</p>
@@ -240,7 +293,7 @@ input[type=file] { display: none; }
       </details>
     </section>
 
-    <section class="card">
+    <section class="sec">
       <h2>导出</h2>
       <div class="row">
         <button type="button" class="btn" id="savePng">保存当前画面 PNG</button>
@@ -1146,7 +1199,9 @@ input[type=file] { display: none; }
 
   var TOOLS = ["toolRect", "toolEllipse", "toolGap", "toolBody", "toolCrop"];
   var base = document.createElement("canvas"), bctx = base.getContext("2d");
-  var MARK = "#ff4a2b", MARK2 = "#ffd23f", CAND = "#4fd1ff";
+  // red is the cut line only; tape yellow marks what was measured; white is the one under the pointer
+  var MARK = "#ff4a2b", MARK2 = "#f3c91f", HOT = "#ffffff", CAND = "#7fdcff";
+  var NUMFONT = '"Barlow Condensed", "DIN Condensed", "Arial Narrow", sans-serif';
   var S = {
     w: 0, h: 0, kind: "none", name: "还原尺", isDemo: false,
     p: { y0: 0, y1: 0, k: 1, kx: 1, ramp: 0 }, tiltC: 0, toBottom: true, adoptedX: null,
@@ -1176,7 +1231,7 @@ input[type=file] { display: none; }
     ctx.restore();
   }
   function label(ctx, text, x, y, color, size) {
-    ctx.save(); ctx.font = "600 " + size + "px ui-monospace, Menlo, Consolas, monospace";
+    ctx.save(); ctx.font = "600 " + size * 1.15 + "px " + NUMFONT + ', "PingFang SC", "Microsoft YaHei", sans-serif';
     var w = ctx.measureText(text).width, pad = size * 0.35;
     x = clamp(x, 0, S.w - w - 2 * pad); y = clamp(y, size + 2 * pad, S.h);
     ctx.fillStyle = "rgba(0,0,0,.72)"; ctx.fillRect(x, y - size - pad, w + 2 * pad, size + 2 * pad);
@@ -1316,7 +1371,7 @@ input[type=file] { display: none; }
       label(vctx, String.fromCharCode(65 + i), c.x, c.y - 2 * ds, CAND, fs);
     });
     S.ev.forEach(function (e, i) {
-      var hot = S.hover === "e" + e.id || S.adopted === e.id, col = hot ? MARK2 : MARK, n = String(i + 1);
+      var hot = S.hover === "e" + e.id, col = hot ? HOT : S.adopted === e.id ? MARK2 : "#b39a3a", n = String(i + 1);
       if (e.kind === "box") {
         halo(vctx, function (x) { drawBoxShape(x, e.box, e.shape); }, col, lw);
         label(vctx, n, e.box.x, e.box.y - 2 * ds, col, fs);
@@ -1373,27 +1428,30 @@ input[type=file] { display: none; }
     }
   }
   function drawRuler() {
-    var cssH = parseFloat(view.style.height) || 0, cssW = 34, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cssH = parseFloat(view.style.height) || 0, cssW = 40, dpr = Math.min(2, window.devicePixelRatio || 1);
     ruler.style.width = cssW + "px"; ruler.style.height = cssH + "px";
     ruler.width = Math.round(cssW * dpr); ruler.height = Math.max(1, Math.round(cssH * dpr));
     rctx.setTransform(dpr, 0, 0, dpr, 0, 0); rctx.clearRect(0, 0, cssW, cssH);
     if (!S.h) return;
     var sc = cssH / S.h, step = sc > 0.9 ? 50 : sc > 0.45 ? 100 : 200;
-    rctx.strokeStyle = "rgba(201,207,218,.55)"; rctx.fillStyle = "rgba(201,207,218,.85)"; rctx.lineWidth = 1;
-    rctx.font = "9px ui-monospace, Menlo, Consolas, monospace"; rctx.textBaseline = "middle"; rctx.textAlign = "right";
+    // a tailor's tape held against the picture: yellow, black ticks, one number per `step` rows
+    rctx.fillStyle = "#f3c91f"; rctx.fillRect(0, 0, cssW, cssH);
+    rctx.fillStyle = "rgba(0,0,0,.14)"; rctx.fillRect(0, 0, 1.5, cssH);
+    rctx.strokeStyle = "#17170f"; rctx.fillStyle = "#17170f"; rctx.lineWidth = 1;
+    rctx.font = "600 12px " + NUMFONT; rctx.textBaseline = "middle"; rctx.textAlign = "right";
     for (var y = 0; y <= S.h; y += step / 5) {
       var major = Math.round(y) % step === 0, py = Math.round(y * sc) + 0.5;
-      rctx.beginPath(); rctx.moveTo(cssW - (major ? 9 : 4), py); rctx.lineTo(cssW, py); rctx.stroke();
-      if (major && y > 0 && py < cssH - 6) rctx.fillText(String(Math.round(y)), cssW - 11, py);
+      rctx.beginPath(); rctx.moveTo(cssW - (major ? 10 : 5), py); rctx.lineTo(cssW, py); rctx.stroke();
+      if (major && y > 0 && py < cssH - 7) rctx.fillText(String(Math.round(y)), cssW - 12, py + 0.5);
     }
-    rctx.fillStyle = MARK;
+    rctx.fillStyle = "#d6331f";
     [S.p.y0].concat(S.p.ramp > 0 ? [Math.min(S.p.y1, S.p.y0 + S.p.ramp)] : [], S.toBottom ? [] : [S.p.y1]).forEach(function (yy) {
-      var q = yy * sc; rctx.beginPath(); rctx.moveTo(cssW, q); rctx.lineTo(cssW - 8, q - 5); rctx.lineTo(cssW - 8, q + 5); rctx.closePath(); rctx.fill();
+      var q = yy * sc; rctx.beginPath(); rctx.moveTo(cssW, q); rctx.lineTo(cssW - 9, q - 6); rctx.lineTo(cssW - 9, q + 6); rctx.closePath(); rctx.fill();
     });
   }
   function layout() {
     if (!S.w) return;
-    var views = $("views"), avail = views.clientWidth, gap = 14, rw = 34;
+    var views = $("views"), avail = views.clientWidth, gap = 14, rw = 40;
     var two = avail >= 520;
     var colW = two ? (avail - gap - rw) / 2 : avail - rw;
     var maxH = clamp(window.innerHeight * 0.74, 320, 760);
@@ -1973,6 +2031,8 @@ input[type=file] { display: none; }
   stage.addEventListener("dragleave", function () { stage.classList.remove("drop"); });
   stage.addEventListener("drop", function (e) { e.preventDefault(); stage.classList.remove("drop"); openFile(e.dataTransfer.files[0]); });
   window.addEventListener("resize", function () { layout(); renderView(); });
+  // numbers on the tape and on the picture are drawn with a web font: draw again once it has arrived
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (S.w) { layout(); renderView(); } });
 
   /* ------------------------------------------------------------ export */
   function saveBlob(blob, filename) {

@@ -6,16 +6,21 @@
 <title>还原尺</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
 <style>
 /*__STYLE__*/
 </style>
 </head>
 <body>
 <header class="top">
-  <h1>还原<span>尺</span></h1>
-  <p class="lede">拉腿特效把画面下半截整条拉长，背景也跟着变形。在画面里找一把尺子，量出拉了多少倍，再压回去。</p>
-  <p class="privacy">文件只在本机浏览器里处理，不上传</p>
+  <h1>还原尺</h1>
+  <p class="lede">拉腿滤镜把画面下半截拉长，背景也跟着变形。拿背景当尺子，量出拉了多少，再压回去。</p>
+  <div class="open">
+    <button type="button" class="btn primary" id="openBtn">打开图片或视频</button>
+    <button type="button" class="btn" id="demoBtn">载入示例</button>
+    <input type="file" id="file" accept="image/*,video/*">
+    <p class="privacy">文件只在你的浏览器里处理，不上传</p>
+  </div>
 </header>
 
 <main class="bench">
@@ -39,7 +44,7 @@
   </section>
 
   <aside class="panel">
-    <section class="card">
+    <section class="sec">
       <div class="readout">
         <div class="kbig" id="kBig"><small>×</small>1.00</div>
         <div class="kmeta">
@@ -48,39 +53,40 @@
           <div class="src" id="kSrc"></div>
         </div>
       </div>
-      <div class="row">
-        <label for="kRange">拉伸倍数</label>
-        <input type="range" id="kRange" min="0.6" max="2.4" step="0.005" value="1">
-        <input class="num" type="number" id="kNum" min="0.4" max="4" step="0.01" value="1.00" aria-label="拉伸倍数">
+      <div class="kslide">
+        <input type="range" id="kRange" min="0.6" max="2.4" step="0.005" value="1" aria-label="拉伸倍数">
+        <div class="scale" aria-hidden="true"><span style="left:22.22%">1.0</span><span style="left:50%">1.5</span><span style="left:77.78%">2.0</span></div>
       </div>
-      <div class="row">
-        <label for="kxRange">横向倍数</label>
-        <input type="range" id="kxRange" min="0.7" max="1.2" step="0.005" value="1">
-        <input class="num" type="number" id="kxNum" min="0.5" max="1.6" step="0.01" value="1.00" aria-label="横向倍数：现在的宽度除以真实宽度">
-      </div>
-      <div class="row">
-        <label for="y0Num">分界线 y</label>
+      <div class="fields">
+        <label for="kNum">拉伸倍数</label>
+        <input class="num" type="number" id="kNum" min="0.4" max="4" step="0.01" value="1.00">
+        <label for="y0Num">分界线在第几行</label>
         <input class="num" type="number" id="y0Num" min="0" step="1" value="0">
-        <label class="check"><input type="checkbox" id="toBottom" checked>拉到画面底部</label>
-        <input class="num" type="number" id="y1Num" min="0" step="1" value="0" aria-label="拉伸带下边界 y" hidden>
-      </div>
-      <div class="row">
-        <label for="rampNum">渐变段 px</label>
+        <label for="rampNum">渐变段，多少行</label>
         <input class="num" type="number" id="rampNum" min="0" step="1" value="0" aria-describedby="rampHelp">
-        <small class="sub" id="rampHelp">0 是一刀切；大于 0 表示从分界线起，经过这么多行才拉满</small>
       </div>
+      <p class="fine" id="rampHelp">渐变段填 0 是从分界线起一刀切；大于 0 表示从分界线往下，经过这么多行才拉满。</p>
       <div class="row">
-        <button type="button" class="btn primary" id="openBtn">打开图片或视频</button>
-        <button type="button" class="btn" id="demoBtn">载入示例</button>
-        <input type="file" id="file" accept="image/*,video/*">
+        <label class="check"><input type="checkbox" id="toBottom" checked>一直拉到画面底部</label>
+        <input class="num" type="number" id="y1Num" min="0" step="1" value="0" aria-label="拉伸到第几行为止" hidden>
       </div>
+      <div class="row kx">
+        <label for="kxRange">横向倍数</label>
+        <input type="range" id="kxRange" min="0.7" max="1.2" step="0.005" value="1" aria-describedby="kxHelp">
+        <input class="num" type="number" id="kxNum" min="0.5" max="1.6" step="0.01" value="1.00" aria-label="横向倍数">
+      </div>
+      <p class="fine" id="kxHelp">现在的宽度除以真实宽度。小于 1 表示整幅被压窄了。</p>
     </section>
 
-    <section class="card">
-      <h2>找参照物</h2>
-      <button type="button" class="btn primary" id="autoBtn">一键估计：分界线、人体、参照物</button>
+    <section class="sec">
+      <h2>自动估计</h2>
+      <button type="button" class="btn primary block" id="autoBtn">一键估计：分界线、人体、参照物</button>
+      <button type="button" class="btn block" id="scanBtn">只按当前分界线找参照物</button>
       <p class="fine" id="poseState">人体识别：第一次点“一键估计”时加载模型</p>
-      <button type="button" class="btn" id="scanBtn" style="text-align:center">只按当前分界线找参照物</button>
+    </section>
+
+    <section class="sec">
+      <h2>自己量</h2>
       <div class="tools">
         <button type="button" class="btn" id="toolRect" data-mode="rect">框一个方形<small>插座、瓷砖、正对镜头的方块</small></button>
         <button type="button" class="btn" id="toolEllipse" data-mode="ellipse">框一个圆<small>球体最可靠</small></button>
@@ -102,7 +108,7 @@
       <ul class="list" id="candList" aria-label="候选参照物"></ul>
     </section>
 
-    <section class="card">
+    <section class="sec">
       <h2>依据 <small id="evCount"></small></h2>
       <ul class="list" id="evList"></ul>
       <p class="empty" id="evEmpty">还没有依据。先把分界线拖到胯部附近，再找参照物。</p>
@@ -120,7 +126,7 @@
       </details>
     </section>
 
-    <section class="card">
+    <section class="sec">
       <h2>导出</h2>
       <div class="row">
         <button type="button" class="btn" id="savePng">保存当前画面 PNG</button>
