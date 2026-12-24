@@ -2,75 +2,35 @@
 /* 还原尺 unstretch — Copyright (C) 2026 songj33
    SPDX-License-Identifier: GPL-3.0-only
 
-   Score src/core.js against a folder made by tools/make_dataset.py.
+   Score the automatic rulers against a folder made by tools/make_dataset.py.
 
-       node tools/evaluate.js data/gen
+       node tools/evaluate.js data/gen          one line per kind of picture
+       node tools/evaluate.js data/gen --list   and every picture that was answered
 
-   Two questions per picture:
-     auto    nothing given: does it find the boundary and the factor on its own?
-     oracle  boundary given (as when a person drags the line): is the factor right?
-   Only the background cues are scored here (repeating structure). The pose model runs in a browser. */
-const fs = require("fs"), path = require("path");
-const AF = require("../src/core.js");
-const dir = process.argv[2] || "data/gen";
-const labels = JSON.parse(fs.readFileSync(path.join(dir, "labels.json"), "utf8"));
+   right = factor within 2% (5% where only drawn bricks or tiles can tell). On an untouched picture
+   any "stretched" is a false alarm, on a stretched one any "clean" is a miss. */
+const fs = require("fs"), path = require("path"), os = require("os"), { fork } = require("child_process");
+const AF = require("../src/core.js"); for (const n of ["trace", "bend", "lines", "repeat", "file", "detect"]) require("../src/" + n + ".js");
 
 function readPGM(file) {
-  const b = fs.readFileSync(file); let pos = 0; const tok = [];
-  while (tok.length < 4) {
-    while (b[pos] === 0x23) { while (b[pos] !== 0x0a) pos++; pos++; }       // comments
-    let s = pos; while (b[pos] > 0x20) pos++;
-    tok.push(b.toString("ascii", s, pos)); pos++;
+  const b = fs.readFileSync(file), tok = []; let pos = 0;
+  while (tok.length < 4) { while (b[pos] === 0x23) { while (b[pos] !== 0x0a) pos++; pos++; } const s = pos; while (b[pos] > 0x20) pos++; tok.push(b.toString("ascii", s, pos)); pos++; }
+  return { w: +tok[1], h: +tok[2], g: new Uint8Array(b.buffer, b.byteOffset + pos, tok[1] * tok[2]) };
+}
+if (process.send) {
+  process.on("message", ({ dir, labels }) => { for (const L of labels) { const im = readPGM(path.join(dir, L.id + ".pgm")), info = AF.fileInfo(new Uint8Array(fs.readFileSync(path.join(dir, L.id + ".jpg")))), t = Date.now(), v = AF.detect.run(im.g, im.w, im.h, { quality: info.quality }).verdict; process.send({ L, v, ms: Date.now() - t }); } process.disconnect(); });
+} else {
+  const dir = process.argv[2] || "data/gen", labels = JSON.parse(fs.readFileSync(path.join(dir, "labels.json"), "utf8")), n = Math.min(labels.length, Math.max(1, os.cpus().length)), got = []; let left = n;
+  for (let i = 0; i < n; i++) { const c = fork(__filename); c.on("message", m => got.push(m)); c.on("exit", () => { if (!--left) report(got); }); c.send({ dir, labels: labels.filter((l, j) => j % n === i) }); }
+}
+function report(got) {
+  const right = q => q.v.p && Math.abs(q.v.p.k / q.L.k - 1) <= (q.L.source.wall ? 0.05 : 0.02), groups = {}, pad = (s, n) => String(s).padEnd(n), mid = a => a.length ? a.sort((x, y) => x - y)[a.length >> 1] : NaN;
+  for (const q of got.sort((a, b) => a.L.id < b.L.id ? -1 : 1)) {
+    const L = q.L, key = (L.source.wall ? "drawn, " + L.source.wall : "photo") + (L.tilt ? ", tilted" : "") + (L.resized === false ? ", saved once" : "") + (L.control ? ", untouched" : L.ramp ? ", gradual" : ", one cut"), G = groups[key] || (groups[key] = { n: 0, said: 0, right: 0, wrong: 0, open: 0, clean: 0, no: 0, dy: [], ms: [] }), v = q.v; G.n++; G.ms.push(q.ms);
+    if (v.state === "stretched") { G.said++; if (v.level < 2) G.open++; else if (!L.control) { G[right(q) ? "right" : "wrong"]++; if (right(q)) G.dy.push(Math.abs(v.p.y0 + v.p.ramp / 2 - L.y0 - (L.ramp || 0) / 2)); } } else G[v.state === "clean" ? "clean" : "no"]++;
+    if (process.argv.includes("--list") && v.p) console.log(L.id + "  truth " + (L.control ? "untouched" : "×" + L.k + " from " + L.y0 + (L.ramp ? " over " + L.ramp : "")) + "   answer " + v.state + " ×" + v.p.k.toFixed(3) + " from " + v.p.y0 + (v.p.ramp ? " over " + v.p.ramp : "") + "  by " + v.from.join("+") + (v.why ? " (" + v.why + ")" : ""));
   }
-  const w = +tok[1], h = +tok[2], g = new Float32Array(w * h);
-  for (let i = 0; i < g.length; i++) g[i] = b[pos + i];
-  return { w, h, g };
+  console.log(pad("pictures", 36) + ["n", "stretched", "right", "wrong", "not sure", "clean", "can't tell", "start off by", "ms"].map(s => pad(s, 13)).join(""));
+  for (const k of Object.keys(groups).sort()) { const G = groups[k], num = (v, d) => isFinite(v) ? v.toFixed(d) : "–"; console.log(pad(k, 36) + [G.n, G.said, G.right, G.wrong, G.open, G.clean, G.no, num(mid(G.dy), 0), num(mid(G.ms), 0)].map(s => pad(s, 13)).join("")); }
+  console.log("\nstretched = right + wrong + not sure (stretched for certain, but the factor is left open or needs a second look)");
 }
-/* The same decision the page makes from the background: a jump at one row, or a gradual rise. */
-function autoAnswer(g, gb, w, h) {
-  const a = AF.autoBackground(g, gb, w, h, null);
-  if (!a.how || !a.adopt) return null;
-  const note = "tilt " + (a.tilt.seen ? a.tilt.c.toExponential(1) + " from " + a.tilt.from : "none") + (a.open ? ", open-ended" : "");
-  if (a.how === "ramp") return { y0: a.y0, k: a.k, ramp: a.ramp, how: "ramp", note };
-  const r = AF.findRepeatCandidates(gb, w, h, a.y0, h, 0, a.tilt.c);
-  if (!r.consensus || r.consensus.n < 2 || Math.abs(r.consensus.k - 1) < 0.03) return null;
-  return { y0: a.y0, k: r.consensus.k, ramp: 0, how: "step", note };
-}
-function oracleAnswer(gb, w, h, y0, y1) {
-  const r = AF.findRepeatCandidates(gb, w, h, Math.round(y0), Math.round(y1));
-  return r.consensus && r.consensus.n >= 2 ? { k: r.consensus.k } : null;
-}
-const groups = {};
-const median = a => { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
-for (const L of labels) {
-  const im = readPGM(path.join(dir, L.id + ".pgm")), gb = AF.blur(im.g, im.w, im.h, 1);
-  const src = L.source.kind === "procedural" ? "procedural/" + L.source.wall : "image/" + (L.source.file || "?").split(/[\\/]/).pop();
-  const key = (process.argv.includes("--by-file") ? src : src.split("/")[0] + (L.source.wall ? "/" + L.source.wall : "")) + (L.tilt ? "  tilted" : "") + (L.control ? "  control" : L.ramp ? "  gradual" : "  stretched");
-  const G = groups[key] || (groups[key] = { n: 0, auto: 0, autoOK: 0, autoBad: 0, dy: [], dk: [], orc: 0, orcOK: 0, orcBad: 0, odk: [] });
-  G.n++;
-  const a = autoAnswer(im.g, gb, im.w, im.h), o = L.ramp ? null : oracleAnswer(gb, im.w, im.h, L.y0, L.y1);
-  if (a && process.argv.includes("--list"))
-    console.log(L.id + "  truth: y0 " + L.y0 + " k " + L.k + (L.ramp ? " ramp " + L.ramp : "") + (L.tilt ? " tilt " + L.tilt : "") + (L.control ? " (control)" : "") +
-      "   answer: " + a.how + " y0 " + a.y0 + " k " + a.k.toFixed(3) + (a.ramp ? " ramp " + a.ramp : "") + (a.note ? "   " + a.note : ""));
-  if (a) {
-    G.auto++;
-    const ek = Math.abs(a.k / L.k - 1), ey = Math.abs(a.y0 - L.y0);
-    // a gradual start has no sharp row: allow a third of the ramp
-    if (!L.control && ek <= 0.05 && ey <= Math.max(12, 0.34 * (L.ramp || 0))) G.autoOK++; else G.autoBad++;
-    if (!L.control) { G.dy.push(ey); G.dk.push(ek * 100); }
-  }
-  if (o) {
-    G.orc++;
-    const ek = Math.abs(o.k / L.k - 1);
-    if (ek <= 0.05) G.orcOK++; else G.orcBad++;
-    G.odk.push(ek * 100);
-  }
-}
-const pad = (s, n) => String(s).padEnd(n), num = (x, d) => (isFinite(x) ? x.toFixed(d) : "–");
-console.log(pad("group", 30) + pad("n", 5) + pad("auto: answered", 16) + pad("right", 7) + pad("wrong", 7) + pad("med |dy0|", 11) + pad("med |dk|%", 11) + pad("oracle: answered", 18) + pad("right", 7) + pad("wrong", 7) + "med |dk|%");
-let T = { n: 0, autoBadCtl: 0, ctl: 0 };
-for (const key of Object.keys(groups).sort()) {
-  const G = groups[key];
-  console.log(pad(key, 30) + pad(G.n, 5) + pad(G.auto, 16) + pad(G.autoOK, 7) + pad(G.autoBad, 7) + pad(num(median(G.dy), 0), 11) + pad(num(median(G.dk), 1), 11) + pad(G.orc, 18) + pad(G.orcOK, 7) + pad(G.orcBad, 7) + num(median(G.odk), 1));
-}
-console.log("\nright = factor within 5% (auto: and boundary within 12 px). On controls any auto answer is wrong;\nan oracle answer on a control is right when it says k≈1.");

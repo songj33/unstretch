@@ -5,7 +5,8 @@
 
 Takes your own photos (any folder) and/or procedurally drawn scenes, applies the row remap a
 leg-lengthening filter applies (rows below y0 stretched by k), then degrades the result the way a
-video platform would (downscale + JPEG). Writes, per sample:
+video platform would (downscale + JPEG), or, with --once, saves it a single time at full size the way
+the app that applied the filter does. Writes, per sample:
 
     NNNN.jpg   the stretched, compressed picture
     NNNN.pgm   the same picture as 8-bit grey, for tools/evaluate.js (no image library needed)
@@ -64,6 +65,21 @@ def tilt_camera(img, rng):
     return cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT), 1.0 / D
 
 
+def app_look(img, rng):
+    """What people do after the legs: a little brightness, sharpening, smoothing or film grain, or nothing."""
+    r = rng.random()
+    if r < 0.25:
+        return cv2.convertScaleAbs(img, alpha=float(rng.uniform(1.02, 1.15)), beta=float(rng.uniform(-6, 12))), "tone"
+    if r < 0.4:
+        return cv2.addWeighted(img, 1.5, cv2.GaussianBlur(img, (0, 0), 1.2), -0.5, 0), "sharpen"
+    if r < 0.5:
+        return cv2.bilateralFilter(img, 5, 18, 3), "smooth"
+    if r < 0.62:
+        n = rng.normal(0, rng.uniform(1.5, 4), img.shape[:2] + (1,))
+        return np.clip(img + n, 0, 255).astype(np.uint8), "grain"
+    return img, ""
+
+
 def procedural(rng, w=540, h=960):
     """A wall (bricks, tiles or plain), a floor, and maybe a socket and a ball. No people."""
     img = np.zeros((h, w, 3), np.float32)
@@ -114,6 +130,7 @@ def main():
     ap.add_argument("--hsqueeze", type=float, default=0.0, help="share of samples that are also squeezed horizontally (whole frame, to 85-97%% width)")
     ap.add_argument("--ramp", type=float, default=0.0, help="share of stretched samples where the factor fades in over 12-35%% of the frame height instead of starting at one row")
     ap.add_argument("--tilt", type=float, default=0.0, help="share of samples re-photographed with a tilted camera before any stretch (the look-alike that is not a filter)")
+    ap.add_argument("--once", type=float, default=0.0, help="share of samples saved once at full size by the app itself, never resized by a platform (the pixel trace only survives in these)")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     files = []
@@ -134,7 +151,7 @@ def main():
             img = cv2.imread(path, cv2.IMREAD_COLOR)
             if img is None:
                 continue
-            if max(img.shape[:2]) > 1600:        # keep it phone-sized
+            if a.once <= 0 and max(img.shape[:2]) > 1600:        # keep it phone-sized
                 f = 1600 / max(img.shape[:2]); img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
             src = {"kind": "image", "file": os.path.relpath(path, os.path.expanduser(a.src))}
         tilt_c = 0.0
@@ -160,16 +177,23 @@ def main():
         if rng.random() < a.hsqueeze:            # whole-frame "slimming": everything gets narrower
             kx = float(rng.uniform(0.85, 0.97))
             out = cv2.resize(out, (max(8, int(round(out.shape[1] * kx))), out.shape[0]), interpolation=cv2.INTER_AREA)
-        scale = float(rng.uniform(0.55, 1.0))    # platform downscale
-        if scale < 0.98:
-            out = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        quality = int(rng.integers(35, 91))
+        once, look = a.once > 0 and rng.random() < a.once, ""
+        if once:                                 # the app writes the file, and that is the file you have
+            out, look = app_look(out, rng)
+            scale, quality = 1.0, int(rng.choice([98, 95, 92, 90, 85, 80, 75], p=[.15, .25, .2, .15, .15, .07, .03]))
+        else:
+            scale = float(rng.uniform(0.55, 1.0))    # platform downscale
+            if scale < 0.98:
+                out = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            else:
+                scale = 1.0
+            quality = int(rng.integers(35, 91))
         name = "%04d" % idx
         jpg = os.path.join(a.out, name + ".jpg")
         cv2.imwrite(jpg, out, [cv2.IMWRITE_JPEG_QUALITY, quality])
         cv2.imwrite(os.path.join(a.out, name + ".pgm"), cv2.imread(jpg, cv2.IMREAD_GRAYSCALE))
         labels.append({"id": name, "w": out.shape[1], "h": out.shape[0], "k": round(k, 4), "kx": round(kx, 4), "control": bool(control),
-                       "y0": round(y0 * scale, 1), "y1": round(y1s * scale, 1), "ramp": round(ramp * scale, 1), "tilt": round(tilt_c / scale, 7), "interp": interp, "scale": round(scale, 3),
+                       "y0": round(y0 * scale, 1), "y1": round(y1s * scale, 1), "ramp": round(ramp * scale, 1), "tilt": round(tilt_c / scale, 7), "interp": interp, "scale": round(scale, 3), "resized": scale != 1.0, "look": look,
                        "jpeg_quality": quality, "kept_frame_size": bool(keep_size), "source": src})
     json.dump(labels, open(os.path.join(a.out, "labels.json"), "w"), indent=1, ensure_ascii=False)
     n_c = sum(l["control"] for l in labels)
