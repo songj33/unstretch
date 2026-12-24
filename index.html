@@ -194,7 +194,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     <button type="button" class="btn line" id="playBtn">播放</button>
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="视频进度">
     <span id="timeTxt">0:00 / 0:00</span>
-    <button type="button" class="btn line" id="againBtn">量这一帧</button>
+    <button type="button" class="btn line" id="againBtn" title="从停住的这一刻往后看几秒，加起来量">从这里量</button>
   </div>
   <div class="tools" id="tools" role="group" aria-label="自己量">
     <span>自己量</span>
@@ -239,7 +239,8 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     <section>
       <h2>每把尺子靠不靠得住</h2>
       <dl class="trust">
-        <dt>像素暗纹</dt><dd>最灵，不需要背景也不需要人。但只要图后来被缩小过、压得很狠或者加了颗粒，它就没了，所以“没找到”不等于没拉过。</dd>
+        <dt>像素暗纹</dt><dd>最灵，不需要背景也不需要人。但只要图后来被缩小过、压得很狠或者加了颗粒，它就没了，所以“没找到”不等于没拉过。视频会把几十帧加起来看。</dd>
+        <dt>镜头晃动</dt><dd>只有视频能用，而且要手拿着拍的。缩小、压缩它都不怕。架着拍的没有晃动；画面里远近差得多，或者到处都在动，它就不下结论。滤镜只改人、不动背景的，它也看不到。</dd>
         <dt>重复花纹</dt><dd>砖缝、瓷砖、百叶、台阶。很可靠，缩小压缩也不怕，前提是画面里得有。</dd>
         <dt>直线</dt><dd>斜的直线被拉过会在同一行打折。横的和竖的帮不上忙。它是少数能证明“没拉过”的尺子。</dd>
         <dt>人体比例</dt><dd>只是人群平均数，不算证据。有人天生腿长，仰拍和厚底鞋也会显得腿长。</dd>
@@ -432,7 +433,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
      the rows around. An enlarged band whose beat lies close to the grid would print its own beat onto
      the rows above that way, so there it is averaged over the whole picture (split = -1) or on each
      side of a known start (split = row). */
-  function clean(v, n, split) {
+  function clean(v, n, split, big) {
     const z = new Float32Array(n), c = new Float64Array(n + 1), r = 12, P = 16, m = Math.floor(n / P), half = 16, s = new Float32Array(n);
     for (let i = 0; i < n; i++) c[i + 1] = c[i] + v[i];
     for (let i = 0; i < n; i++) { const a = Math.max(0, i - r), b = Math.min(n, i + r + 1); z[i] = v[i] - (c[b] - c[a]) / (b - a); }
@@ -443,10 +444,17 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
       if (split === -1) { a = 0; b = m; } else if (sb) { if (k < sb) { b = Math.min(b, sb); a = Math.max(0, Math.min(a, b - 2 * half)); } else { a = Math.max(a, sb); b = Math.min(m, Math.max(b, a + 2 * half)); } }
       z[i] -= (cum[b * P + p] - cum[a * P + p]) / (b - a);
     }
+    if (big) ungrid(z, n, big, 8, split);
     for (let i = 0; i < n; i++) c[i + 1] = c[i] + z[i] * z[i];
     for (let i = 0; i < n; i++) { const a = Math.max(0, i - 96), b = Math.min(n, i + 97); s[i] = Math.sqrt((c[b] - c[a]) / (b - a)); }
     for (let i = 0; i < n; i++) { const l = 3 * s[i]; if (z[i] > l) z[i] = l; else if (z[i] < -l) z[i] = -l; }
     return { z, s };
+  }
+  /* The same for the 64-row blocks of HEVC, VP9 and AV1, which only films need. */
+  function ungrid(z, n, P, half, split) {
+    const m = Math.floor(n / P), sb = split > 0 ? Math.min(m - 3, Math.max(3, Math.round(split / P))) : 0; if (m < 6) return; const cum = new Float64Array((m + 1) * P);
+    for (let k = 0; k < m; k++) for (let p = 0; p < P; p++) cum[(k + 1) * P + p] = cum[k * P + p] + z[k * P + p];
+    for (let i = 0; i < n; i++) { const k = Math.min(m - 1, Math.floor(i / P)), p = i % P; let a = Math.max(0, k - half), b = Math.min(m, k + half + 1); if (split === -1) { a = 0; b = m; } else if (sb) { if (k < sb) b = Math.min(b, sb); else a = Math.max(a, sb); } z[i] -= (cum[b * P + p] - cum[a * P + p]) / (b - a); }
   }
   function unit(z) { let s = 0; for (const v of z) s += v * v; s = Math.sqrt(s / Math.max(1, z.length)) || 1; for (let i = 0; i < z.length; i++) z[i] /= s; }
   /* Two statistics that move in opposite directions (mean second difference, share of near-zero
@@ -457,13 +465,13 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
       if (use && !use(j)) { strips.push(null); lum.push(null); sd.push(null); continue; }
       for (let i = 0; i < n; i++) { const q = i * STRIPS + j, c = st.C[q] || 1; v[i] = Math.log(st.A[q] / c + 0.02); u[i] = st.B[q] / c; l[i] = st.L[q] / c; }
       for (const a of [v, u, l]) { a[0] = a[1]; a[n - 1] = a[n - 2]; }
-      const a = clean(v, n, split), b = clean(u, n, split), zs = new Float32Array(n);
+      const a = clean(v, n, split, st.big), b = clean(u, n, split, st.big), zs = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const sa = a.s[i], sb = b.s[i], ia = sa > 1e-3 ? 1 / (sa + 0.004) : 0, ib = sb > 5e-4 ? 1 / (sb + 0.002) : 0;
         zA[i] += a.z[i] * ia * ia * sa; zB[i] += b.z[i] * ib * ib * sb;
         zs[i] = (ia ? a.z[i] / sa : 0) - (ib ? b.z[i] / sb : 0);
       }
-      strips.push(zs); lum.push(clean(l, n).z); sd.push(a.s);
+      strips.push(zs); lum.push(clean(l, n, 0, st.big).z); sd.push(a.s);
     }
     unit(zA); unit(zB);
     const z = new Float32Array(n), q = new Float64Array(n + 1); for (let i = 0; i < n; i++) { z[i] = zA[i] - zB[i]; q[i + 1] = q[i] + z[i] * z[i]; }
@@ -471,7 +479,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     // the same without taking the block grid out: only used to look for the camera's own two-pixel pattern
     for (let i = 0; i < n; i++) { let a = 0, c = 0; for (let j = 0; j < STRIPS; j++) if (!use || use(j)) { a += st.A[i * STRIPS + j]; c += st.C[i * STRIPS + j]; } v[i] = Math.log(a / (c || 1) + 0.02); } v[0] = v[1]; v[n - 1] = v[n - 2];
     const plain = new Float32Array(n), pc = new Float64Array(n + 1); for (let i = 0; i < n; i++) pc[i + 1] = pc[i] + v[i]; for (let i = 0; i < n; i++) { const a = Math.max(0, i - 12), b = Math.min(n, i + 13); plain[i] = v[i] - (pc[b] - pc[a]) / (b - a); }
-    return { z: out, plain, strips, lum, sd, n };
+    out.big = plain.big = st.big; return { z: out, plain, strips, lum, sd, n };
   };
 
   /* ------------------------------------------------------------ spectra */
@@ -503,7 +511,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     for (let i = 0; i <= M + step; i += step) { const s = []; for (let q = Math.max(2, i - hw); q < Math.min(M, i + hw); q += Math.max(1, u >> 1)) s.push(P[q]); v.push(median(s) / Math.LN2 + 1e-12); }
     for (let i = 0; i <= M; i++) { const k = Math.floor(i / step), f = i / step - k; P[i] /= v[k] * (1 - f) + v[k + 1] * f; }
     const noise = f => { const x = fold(f) * nf / step, k = Math.min(v.length - 2, Math.floor(x)); return (v[k] + (v[k + 1] - v[k]) * (x - k)) / (0.375 * n); };
-    return { P, nf, n, M, noise };
+    return { P, nf, n, M, noise, big: z.big };
   }
   /* The same series with its noise made even across frequencies (phases untouched) and along the
      rows. Short stretches of rows can then be compared without strong slow changes leaking in. */
@@ -512,20 +520,21 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     for (let i = 0; i <= nf >> 1; i++) { const f = i / nf, g = f < 0.02 ? 0 : 1 / Math.sqrt(Math.max(1e-4, S.noise(f))); re[i] *= g; im[i] *= -g; if (i && i < nf >> 1) { re[nf - i] *= g; im[nf - i] *= -g; } }
     F(re, im); const w = new Float32Array(n), c = new Float64Array(n + 1), sd = i => { const a = Math.max(0, i - 64), b = Math.min(n, i + 65); return Math.sqrt((c[b] - c[a]) / (b - a)) || 1; };
     for (let i = 0; i < n; i++) { w[i] = re[i] / nf; c[i + 1] = c[i] + w[i] * w[i]; } const o = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const l = 3 * sd(i); o[i] = Math.max(-l, Math.min(l, w[i])); } for (let i = 0; i < n; i++) c[i + 1] = c[i] + o[i] * o[i]; for (let i = 0; i < n; i++) w[i] = o[i] / sd(i); return w;
+    for (let i = 0; i < n; i++) { const l = 3 * sd(i); o[i] = Math.max(-l, Math.min(l, w[i])); } for (let i = 0; i < n; i++) c[i + 1] = c[i] + o[i] * o[i]; for (let i = 0; i < n; i++) w[i] = o[i] / sd(i); w.big = z.big; return w;
   }
   const fold = f => Math.abs(f - Math.round(f));
   function at(S, f, w) { f = fold(f) * S.nf; const r = (w || 0.5) * S.nf / S.n, b = Math.min(S.M, Math.ceil(f + r)); let m = 0; for (let i = Math.max(0, Math.floor(f - r)); i <= b; i++) if (S.P[i] > m) m = S.P[i]; return m; }
   /* Close to a harmonic of the present file's 8- or 16-pixel block grid? Slow changes in the grid's
      strength put side lines next to it, so stay a little away. */
-  function onGrid(f, n, g) { f = fold(f); return Math.abs(f * 8 - Math.round(f * 8)) / 8 < (g || 2.4) / n || Math.abs(f * 16 - Math.round(f * 16)) / 16 < 1.5 / n; }
+  const off = (f, m) => Math.abs(f * m - Math.round(f * m)) / m;
+  function onGrid(f, n, g, big) { f = fold(f); return off(f, 8) < (g || 2.4) / n || off(f, 16) < 1.5 / n || (big && (off(f, 32) < 1.5 / n || off(f, 64) < 0.8 / n)); }
   function peaks(S, thr, g) {
     const out = [], used = new Uint8Array(S.M + 1), idx = [];
     for (let i = Math.round(0.028 * S.nf); i < S.M; i++) if (S.P[i] > thr && S.P[i] >= S.P[i - 1] && S.P[i] >= S.P[i + 1]) idx.push(i);
     idx.sort((p, q) => S.P[q] - S.P[p]); const r = 3 * S.nf / S.n;
     for (const i of idx) {
       if (used[i]) continue; for (let q = Math.max(0, Math.floor(i - r)); q <= Math.min(S.M, i + r); q++) used[q] = 1;
-      if (!onGrid(i / S.nf, S.n, g)) { const a = S.P[i - 1], b = S.P[i], c = S.P[i + 1], d = a - 2 * b + c < 0 ? 0.5 * (a - c) / (a - 2 * b + c) : 0; out.push({ f: (i + d) / S.nf, p: b }); }
+      if (!onGrid(i / S.nf, S.n, g, S.big)) { const a = S.P[i - 1], b = S.P[i], c = S.P[i + 1], d = a - 2 * b + c < 0 ? 0.5 * (a - c) / (a - 2 * b + c) : 0; out.push({ f: (i + d) / S.nf, p: b }); }
       if (out.length > 24) break;
     }
     return out;
@@ -549,7 +558,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     const m = Math.hypot(sr, si) || 1; let good = 0; for (const v of A) if ((v[0] * sr + v[1] * si) / m > 1.2) good++;
     return { coherence: m * m / Math.max(1e-9, ns * inc), strips: good / Math.max(1, ns), n: ns, light: lum / Math.max(1, ns) };
   }
-  T._ = { spectrum, peaks, at, vet, along, onGrid, fold, median, whiten: (z, S) => whiten(z, S), get COPY() { return COPY; }, backing: (...a) => backing(...a) };
+  T._ = { spectrum, peaks, at, vet, along, onGrid, fold, median, sideline: (...a) => sideline(...a), whiten: (z, S) => whiten(z, S), get COPY() { return COPY; }, get FILM() { return FILM; }, backing: (...a) => backing(...a) };
 
   /* ------------------------------------------------------------ the search */
   /* PAIR: how equal the two side lines of the grid are at least. CHANCE: one place in 30 has a line by
@@ -563,15 +572,15 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
      strong. A real beat that happens to lie there has a partner too, its own copy, but a much weaker
      one. The strongest line of the family decides, so that a beat is never dropped and its copy kept. */
   function sideline(S, f, p) {
-    let F = f, P = p; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8), v = g > 0.022 && !onGrid(g, S.n, 2) ? at(S, g, 0.7) : 0; if (v > P) { P = v; F = g; } }
-    const near8 = Math.round(F * 8) / 8, near16 = Math.round(F * 16) / 16, m = Math.abs(F - near8) <= 0.011 ? 2 * near8 - F : Math.abs(F - near16) < 0.0035 ? 2 * near16 - F : null; if (m == null) return false;
-    return Math.sqrt(at(S, m, 0.8)) + 0.9 > PAIR * Math.sqrt(P);
+    let F = f, P = p; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8), v = g > 0.022 && !onGrid(g, S.n, 2, S.big) ? at(S, g, 0.7) : 0; if (v > P) { P = v; F = g; } }
+    const near8 = Math.round(F * 8) / 8, near16 = Math.round(F * 16) / 16, near32 = Math.round(F * 32) / 32, m = Math.abs(F - near8) <= 0.011 ? 2 * near8 - F : Math.abs(F - near16) < 0.0035 ? 2 * near16 - F : S.big && Math.abs(F - near32) < 0.003 ? 2 * near32 - F : null; if (m == null) return false;
+    return Math.sqrt(at(S, m, 0.8)) + 0.9 > (S.big ? 0.5 : PAIR) * Math.sqrt(P);
   }
   /* A smooth backdrop saved with strong compression turns into even steps that beat against the 8-row
      blocks. That gives a whole family of lines, f and f ± n/8, all about equally strong. A real beat
      is copied to the same places, but much weaker. → strength of the four best copies, against the line. */
   function copies(S, f, p) {
-    const o = []; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8); if (g > 0.022 && !onGrid(g, S.n, 2)) o.push(at(S, g, 0.7)); } if (o.length < 4) return 0;
+    const o = []; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8); if (g > 0.022 && !onGrid(g, S.n, 2, S.big)) o.push(at(S, g, 0.7)); } if (o.length < 4) return 0;
     o.sort((a, b) => b - a); return Math.pow(o[0] * o[1] * o[2] * o[3], 0.25) / p;
   }
   /* Lines in windows of many lengths and positions; the strongest window is kept for each. */
@@ -606,6 +615,9 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     [[0.27, 0.7, 0.02, 0.004, 0.004], [0.53, 0.46, 0.006, 0.004, 0.004], [0.84, 0.15, 0.006, 0.004, 0.004], [0.39, 0.58, 0.03, 0.004, 0.004], [0.55, 0.42, 0.015, 0.004, 0.008], [0.39, 0.55, 0.055, 0.004, 0.004], [0.17, 0.71, 0.11, 0.006, 0.004]],
     [[0.38, 0.51, 0.085, 0.008, 0.014], [0.65, 0.32, 0.014, 0.005, 0.01], [0.66, 0.27, 0.045, 0.012, 0.01], [0.62, 0.31, 0.025, 0.012, 0.018], [0.76, 0.2, 0.013, 0.01, 0.01], [0.58, 0.4, 0.008, 0.006, 0.01], [0.19, 0.69, 0.09, 0.012, 0.01]],
     [[0.07, 0.47, 0.24, 0.085, 0.13], [0.19, 0.45, 0.11, 0.12, 0.13], [0.76, 0.15, 0.022, 0.02, 0.04], [0.55, 0.34, 0.042, 0.012, 0.045], [0.59, 0.32, 0.033, 0.025, 0.033], [0.51, 0.33, 0.065, 0.048, 0.04], [0.25, 0.51, 0.14, 0.04, 0.055]]];
+  /* The same for films: how often there is no copy. Codecs smooth the edges of their blocks and move them about, so
+     the beat stands nearly alone, and a copy is never more than half as strong. Counted on 90 clips. */
+  const FILM = [[0.9, 0.6, 0.9, 0.75, 0.92, 0.85, 0.55], [0.95, 0.78, 0.9, 0.66, 0.95, 0.55, 0.92], [0.6, 0.6, 0.7, 0.66, 0.92, 0.55, 0.85]].map(r => r.map(c => [c, 0.985 - c, 0.006, 0.004, 0.004]));
   /* Likelihood ratio of a power reading: a line of unknown strength against plain noise. Capped,
      because in a picture full of lines about one place in fifty has one by chance. */
   const lr = P => { const c = Math.min(P, 10.7); return Math.exp(0.8 * c) / ((c + 1) * 9); };
@@ -615,7 +627,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   function judge(S, s, sf, fam, strong) {
     const hit = [], seen = [], mx = maxima(S), used = new Set();
     const look = (x, q) => {
-      const f = fold(x); if (f < 0.022 || onGrid(f, S.n, 2) || seen.some(g => Math.abs(g - f) < 1.2 / S.n)) return null; seen.push(f);
+      const f = fold(x); if (f < 0.022 || onGrid(f, S.n, 2, S.big) || seen.some(g => Math.abs(g - f) < 1.2 / S.n)) return null; seen.push(f);
       let best = null, near = false; for (const l of mx) { const d = Math.abs(l.f - f) * S.n; if (d > 4) continue; if (d < 0.25 + 1.2 / Math.sqrt(l.p) + sf * q) { if (used.has(l)) near = true; else if (!best || l.p > best.p) best = l; } else if (l.p > 12 && d < 2) near = true; }
       if (best) { if (best.p > 8) used.add(best); return best.p; } return near ? null : Math.min(5, at(S, f, 0.25));
     };
@@ -625,7 +637,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
       if (F.set && any) e += Math.log(1 - F.w + F.w * set);
     }
     let top = null; for (const h of hit) if (!top || h.p > top.p) top = h;
-    if (B != null && top) e -= 0.55 * Math.max(0, Math.log(top.p / Math.max(B, 1)) - 1);          // the beat should not be far weaker than what it carries along
+    if (B != null && top) e -= (fam.film ? 1 : 0.55) * Math.max(0, Math.log(top.p / Math.max(B, 1)) - 1);          // the beat should not be far weaker than what it carries along
     // the beat's own second harmonic: weak, a third of the beat at the very most
     if (B > 60) { const P2 = look(2 / s, 2); if (P2 != null && P2 < 0.4 * B) { const w = P2 < 0.12 * B ? 0.4 : 0.1; if (P2 > 6) e += Math.log(1 - w + w * lr(P2)); if (P2 > 8) hit.push({ q: 2, d: 0, f: fold(2 / s), p: P2 }); } }
     // in a file that was never compressed the third and fourth show up as well
@@ -633,13 +645,13 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     // The last save's block grid copies the strongest line to ± n/8, how strongly was measured (COPY above).
     const nu = top ? top.q / s : 0, up = nu >= Math.round(nu), exact = top ? Math.round(nu) + (up ? top.f : -top.f) : 0;
     if (top) for (let n = 1; n < 8; n++) {
-      const P = look(exact + n / 8, 0); if (P == null) continue; const c = COPY[top.f < 0.107 ? 0 : top.f < 0.23 ? 1 : 2][(up ? 8 - n : n) - 1], r = P / top.p;
-      if (P <= 8) { const w = (1 - c[0]) * Math.min(1, top.p / 80); e += Math.log(1 - w + w * lr(P)); continue; }
+      const P = look(exact + n / 8, 0); if (P == null) continue; const c = (fam.film ? FILM : COPY)[top.f < 0.107 ? 0 : top.f < 0.23 ? 1 : 2][(up ? 8 - n : n) - 1], r = P / top.p;
+      if (P <= 8) { const w = (1 - c[0]) * Math.min(1, top.p / (fam.film ? 400 : 80)); e += Math.log(1 - w + w * lr(P)); continue; }
       e += Math.log(CHANCE * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); hit.push({ q: top.q, d: n / 8, f: fold(exact + n / 8), p: P });
     }
     if (!top) { // the beat itself can be hidden, above all at high frequencies, and only its copies stand out
       const nu = 1 / s, up = nu >= Math.round(nu), x = Math.round(nu) + (up ? 1 : -1) * fold(nu), C = []; for (let n = 1; n < 8; n++) { const P = look(x + n / 8, 0); if (P != null) C.push([n, P]); } C.sort((p, q) => q[1] - p[1]);
-      if (C.length && C[0][1] > 13) { const m = up ? 8 - C[0][0] : C[0][0]; e += Math.log(CHANCE * (m === 1 ? 0.45 : m === 2 ? 0.3 : m === 7 ? 0.1 : 0.04)); C.forEach(([n, P], i) => { if (P > 8) hit.push({ q: 1, d: n / 8, f: fold(x + n / 8), p: P }); if (i) e += P > 8 ? Math.log(CHANCE * 0.2) : Math.log(1 - 0.35 * Math.min(1, C[0][1] / 80)); }); }
+      if (C.length && C[0][1] > 13) { const m = up ? 8 - C[0][0] : C[0][0]; e += Math.log(CHANCE * (fam.film ? 0.1 : 1) * (m === 1 ? 0.45 : m === 2 ? 0.3 : m === 7 ? 0.1 : 0.04)); C.forEach(([n, P], i) => { if (P > 8) hit.push({ q: 1, d: n / 8, f: fold(x + n / 8), p: P }); if (i) e += P > 8 ? Math.log(CHANCE * 0.2) : Math.log(1 - 0.35 * Math.min(1, C[0][1] / 80)); }); }
     }
     const copy = l => hit.some(h => !h.d && h.p > 1.2 * l.p && [1, 2, 3, 4, 5, 6, 7].some(n => Math.abs(fold(h.f + n / 8) - l.f) < 1.2 / S.n));
     for (const l of strong) if (!hit.some(h => Math.abs(h.f - l.f) < 1.2 / S.n) && !copy(l)) e -= Math.min(4, 0.8 + 0.5 * Math.log(l.p / 13));
@@ -722,7 +734,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     const H = acc.H, W = acc.W; if (H < 400 || W < 200) return { found: false, whole: null, uniform: null, lines: [], power: 0, tooSmall: true };
     const R = T.series(acc.row), C = T.series(acc.col), Rx = spectrum(C.plain, 0, W), Ry = spectrum(R.plain, 0, Math.round(0.3 * H));
     // does the camera's two-pixel colour pattern exist here? The columns still have it as it was.
-    const v = Math.max(at(Rx, 0.5, 2), at(Ry, 0.5, 2)), two = v > 100 ? 0.6 : v > 30 ? 0.4 : v > 12 ? 0.2 : 0.03, o = steady(acc, R, C, two); return T.bend && !crushed ? T.bend.join(o, acc, R, C, two) : o;   // crushed: saved so hard that the file makes beats of its own
+    const v = Math.max(at(Rx, 0.5, 2), at(Ry, 0.5, 2)), two = acc.film ? 0.2 : v > 100 ? 0.6 : v > 30 ? 0.4 : v > 12 ? 0.2 : 0.03, o = steady(acc, R, C, two); return T.bend && !crushed ? T.bend.join(o, acc, R, C, two) : o;   // crushed: saved so hard that the file makes beats of its own
   };
   /* one factor, the same for all rows from some row on */
   function steady(acc, R, C, two) {
@@ -738,7 +750,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     const vert = lines.filter(l => !kin(l)); out.lines = vert;
     if (!vert.length) return out;
     // the factor that explains the lines best
-    const lead = vert[0], fam = families(old.map(o => o.f), two), qall = [1].concat(fam.flatMap(F => F.q)); let a = lead.a, b = lead.b, S = spectrum(R.z, a, b), best = null, sh = null, ranked = [];
+    const lead = vert[0], fam = Object.assign(families(old.map(o => o.f), two), { film: acc.film }), qall = [1].concat(fam.flatMap(F => F.q)); let a = lead.a, b = lead.b, S = spectrum(R.z, a, b), best = null, sh = null, ranked = [];
     for (let round = 0; round < 2; round++) {
       const strong = vert.filter(l => Math.min(l.b, b) - Math.max(l.a, a) > 0.5 * Math.min(l.b - l.a, b - a) && at(S, l.f, 1) > 13).slice(0, 8), cand = [];
       for (const l0 of (strong.length ? strong : [lead]).slice(0, 5)) for (const l of [maxima(S).reduce((p, q) => Math.abs(q.f - l0.f) < Math.abs(p.f - l0.f) ? q : p, { f: -9, p: 1 })]) for (const x of qall) for (const m of [0, 1, 2]) for (const sg of [1, -1]) { const f = m + sg * l.f; if (f <= 0.01) continue; const s = x / f; if (s >= S_MIN && s <= S_MAX) cand.push(judge(S, s, (0.12 + 0.5 / Math.sqrt(l.p)) / x, fam, strong)); }
@@ -754,8 +766,8 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
       const na = Math.max(0, Math.min(sh.y0 + sh.ramp + 4, sh.y1 - 220)), nb = sh.y1; if (round) break; a = na; b = nb; S = spectrum(R.z, a, b);
     }
     // a beat close to the block grid leaks upward through the grid's removal: take the grid out in another way and look for the start again
-    const tight = Math.min(...sh.qs.map(q => { const f = fold(q / out.k); return Math.abs(f - Math.round(f * 16) / 16); }));
-    if (tight < 0.007) for (const how of [-1, 0]) { const y = sh.y0, Q = T.series(acc.row, null, how || Math.max(160, y)), n = shape(whiten(Q.z, spectrum(Q.z, 0, H)), out.k, sh.qs, H, Math.max(0, Math.min(y + sh.ramp + 4, sh.y1 - 220)), sh.y1); n.qs = sh.qs; if (n.y0 > y + 8 && !(sh.ramp && !n.ramp)) sh = n; else break; }   // the leak can only make the start look too early
+    const tight = m => Math.min(...sh.qs.map(q => off(fold(q / out.k), m)));
+    if (tight(16) < 0.007 || (acc.film && tight(64) < 0.0018)) for (const how of [-1, 0]) { const y = sh.y0, Q = T.series(acc.row, null, how || Math.max(160, y)), n = shape(whiten(Q.z, spectrum(Q.z, 0, H)), out.k, sh.qs, H, Math.max(0, Math.min(y + sh.ramp + 4, sh.y1 - 220)), sh.y1); n.qs = sh.qs; if (n.y0 > y + 8 && !(sh.ramp && !n.ramp)) sh = n; else break; }   // the leak can only make the start look too early
     out.power = lead.p; out.coherence = lead.v.coherence; out.strips = lead.v.strips; out.hits = best.hit.length; out.beat = best.beat; out.score = best.e; out.shape = sh;
     out.ranked = ranked.map(r => ({ s: r.s, e: r.e, beat: r.beat, hit: r.hit })); out.margin = ranked[1] ? best.e - ranked[1].e : 99; if (out.margin < 2.5) out.rival = ranked[1].s;                       // two factors explain it nearly as well
     const B = out.back = backing(acc.row, R, out.k, sh.qs, sh, R.w); out.blind = B.sum < 3;
@@ -766,7 +778,12 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     out.found = true; out.y0 = sh.y0; out.ramp = sh.ramp; out.y1 = sh.y1;
     // two different questions. clear: something was certainly enlarged here. sure: and the factor is this one.
     // (on 386 directly saved photos with a known stretch, 19 of 20 factors that pass "sure" were right)
-    out.clear = lead.p >= 28 && best.e >= 5 && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H); out.sure = out.clear && out.margin >= NEED(out.k); return out;
+    out.clear = lead.p >= 28 && best.e >= 5 && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H);
+    // In films a strong beat may stand quite alone. And a codec carries the block grid of a full picture along with a slow zoom,
+    // which looks like a factor just above 1, or just around 2.
+    // A net or a grating in the picture has overtones, and then the lines at half or a third of the frequency are stronger still.
+    if (acc.film) out.clear = (out.clear || (lead.p >= 50 && best.e >= 3 && best.beat >= 0.5 * lead.p && !old.some(o => o.p > lead.p) && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H))) && out.k > 1.07 && Math.abs(out.k - 2) > 0.15 && [2, 3].every(m => at(S, lead.f / m, 1.5) < 1.2 * lead.p);
+    out.sure = out.clear && out.margin >= NEED(out.k); return out;
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = AF;
@@ -831,13 +848,14 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     return { X, n, H, y: Float64Array.from({ length: n }, (v, w) => off + w * HOP + L / 2 - 0.5) };
   }
 
-  /* Next to a multiple of 1/8 or 1/16 a steady line may be the file's own block grid: such windows say nothing. */
-  const grid = new Uint8Array(F + 1); for (let b = 0; b <= F; b++) { const f = b / NF; if (fold(f * 8) / 8 < 0.0068 || fold(f * 16) / 16 < 0.0025) grid[b] = 1; }
+  /* Next to a multiple of 1/8 or 1/16 a steady line may be the file's own block grid: such windows say nothing. In films (2) also at 1/32. */
+  let FILM = 0;
+  const grid = new Uint8Array(F + 1); for (let b = 0; b <= F; b++) { const f = b / NF; if (fold(f * 8) / 8 < 0.0068 || fold(f * 16) / 16 < 0.0025) grid[b] = 1; else if (fold(f * 32) / 32 < 0.0015) grid[b] = 2; }
   /* The patterns a pulled photo carries, in cycles per original row: the blending itself (1), the camera's two-pixel
      pattern (1/2), the block grid of an earlier save (n/8); each may be copied to + m/8 by the grid of the last save. */
   const QS = [1, 0.5, 0.125, 0.25, 0.375, 0.625, 0.75, 0.875];
   /* The cell of a pattern in the table for factor s changing by d per row: index, or -1 where it cannot be seen. mirrored: the frequency was folded back into the table. */
-  let mirrored = false; function cell(q, m, s, d) { let f = q / s + m / 8, c = -q * d / (s * s); f -= Math.round(f); mirrored = f < 0; if (mirrored) { f = -f; c = -c; } const j = Math.round(c / DC) + J, b = Math.round(f * NF); return j < 0 || j >= M || b >= F || f < 0.04 || (grid[b] && Math.abs(c) < 1.5e-4) ? -1 : j * F + b; }
+  let mirrored = false; function cell(q, m, s, d) { let f = q / s + m / 8, c = -q * d / (s * s); f -= Math.round(f); mirrored = f < 0; if (mirrored) { f = -f; c = -c; } const j = Math.round(c / DC) + J, b = Math.round(f * NF); return j < 0 || j >= M || b >= F || f < 0.04 || ((grid[b] === 1 || (FILM && grid[b])) && Math.abs(c) < 1.5e-4) ? -1 : j * F + b; }
   /* Power of one pattern along a way, all windows in step (group 0) or in step only within groups. Plain noise = 1 per group. */
   function sum(tab, t, q, m, group) {
     const { X, n, y } = tab; let v = 0, re = 0, im = 0, k = 0, c = 0, g = 0;
@@ -850,8 +868,8 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
 
   /* ------------------------------------------------------------ candidates: any shape */
   const CAR = []; for (const q of [1, 0.5]) for (let m = 0; m < 8; m++) CAR.push([q, m]); for (const q of QS.slice(2)) for (const m of [0, 1, 7]) CAR.push([q, m]);
-  const sOf = i => S0 + i * DS, dOf = j => (j - A) * DA; let CELL = null;
-  const cells = () => CELL || (CELL = CAR.map(([q, m]) => { const o = new Int32Array(N); for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) o[i * NA + j] = cell(q, m, sOf(i), dOf(j)); return o; }));
+  const sOf = i => S0 + i * DS, dOf = j => (j - A) * DA, CELL = [];
+  const cells = () => CELL[FILM] || (CELL[FILM] = CAR.map(([q, m]) => { const o = new Int32Array(N); for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) o[i * NA + j] = cell(q, m, sOf(i), dOf(j)); return o; }));
   const EV = new Float64Array(512); for (let i = 0; i < 512; i++) EV[i] = Math.exp(i / 8 * 0.8) / 5;                     // likelihood of a power reading if a line of unknown strength is there
   /* Best way down when pattern c shows with chance w[c]. All patterns vote for the same factor. Rising first, then falling. */
   function follow(tab, w) {
@@ -897,9 +915,9 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     const Y = [y0], S = [1], m = sh ? Math.max(3, Math.min(sh === 2 ? 10 : 7, Math.round(R / 70))) : 1, f = t => 1 + (p.k - 1) * G[sh](t); for (let i = 1; i <= m; i++) { const v = y0 + R * i / m; if (v > H - 25) break; Y.push(v); S.push(f(i / m)); } Y.push(H); S.push(y0 + R > H ? f((H - y0) / R) : after(p, p.k)); return { y0, Y, S };
   }
   /* what each window says about factor s (steps of 0.003) changing by d per row (steps of 0.00008), for every leading pattern */
-  const FS = 240, FD = 25, FN = 2 * FD + 1, NL = LEAD.length; let FC = null;
+  const FS = 240, FD = 25, FN = 2 * FD + 1, NL = LEAD.length, FCS = [];
   function votes(tab) {
-    if (!FC) { FC = new Int32Array(FS * FN * NL); for (let a = 0, o = 0; a < FS; a++) for (let b = -FD; b <= FD; b++) for (const [q, m] of LEAD) FC[o++] = cell(q, m, 1.05 + (a + 0.5) * 0.003, b * 8e-5); }
+    let FC = FCS[FILM]; if (!FC) { FC = FCS[FILM] = new Int32Array(FS * FN * NL); for (let a = 0, o = 0; a < FS; a++) for (let b = -FD; b <= FD; b++) for (const [q, m] of LEAD) FC[o++] = cell(q, m, 1.05 + (a + 0.5) * 0.003, b * 8e-5); }
     const { X, n } = tab, V = new Float32Array(n * FC.length), P = new Float32Array(M * F); for (let w = 0, o = 0; w < n; w++) { for (let i = 0, p = w * M * F * 2; i < M * F; i++, p += 2) P[i] = Math.min(9, Math.log(0.2 + 0.2 * Math.exp(0.75 * Math.min(50, X[p] * X[p] + X[p + 1] * X[p + 1])))); for (let i = 0; i < FC.length; i++, o++) V[o] = FC[i] < 0 ? -0.3 : P[FC[i]]; } return V;
   }
   function shapes(tab) {
@@ -996,7 +1014,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
       for (const q of OVER) { const h = look(q, 0); if (h && h.E > 8) e += q === 2 ? 0.7 : 2.2; }
       if (B != null && lead) e -= 0.55 * Math.max(0, Math.log(lead.E / Math.max(B, 1)) - 1);
       const g = Math.max(0.05, tab.grid); if (!lead) { let v = null; for (let m = 1; m < 8; m++) { const h = w.P["1+" + m]; if (h && h.E > 13 && (!v || h.E > v.E)) v = h; } if (v) { e += Math.log(30 * g * (v.m === 1 ? 0.45 : v.m === 2 ? 0.3 : v.m === 7 ? 0.1 : 0.04)); used.add(lineOf(v)); } }
-      else { const nu = lead.q / Math.max(...w.t.s), up = nu >= Math.round(nu), f = fold(nu), C = COPY[f < 0.107 ? 0 : f < 0.23 ? 1 : 2]; for (let m = 1; m < 8; m++) { const h = look(lead.q, m); if (!h) continue; const c = C[(up ? 8 - m : m) - 1], r = h.E / lead.E; if (h.E <= 8) { const p = g * (1 - c[0]) * Math.min(1, lead.E / 80); e += Math.log(1 - p + p * lr(h.E)); } else e += Math.log(30 * g * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); } }
+      else { const nu = lead.q / Math.max(...w.t.s), up = nu >= Math.round(nu), f = fold(nu), C = (tab.film ? T._.FILM : COPY)[f < 0.107 ? 0 : f < 0.23 ? 1 : 2]; for (let m = 1; m < 8; m++) { const h = look(lead.q, m); if (!h) continue; const c = C[(up ? 8 - m : m) - 1], r = h.E / lead.E; if (h.E <= 8) { const p = g * (1 - c[0]) * Math.min(1, lead.E / (tab.film ? 400 : 80)); e += Math.log(1 - p + p * lr(h.E)); } else e += Math.log(30 * g * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); } }
       for (const l of lines) { let m = 0; if (used.has(l)) for (const h of w.sums) if (h.E > m && lineOf(h) === l) m = h.E; e -= Math.max(0, used.has(l) ? Math.min(5, 0.35 * (l.E - m)) : Math.min(4, 0.8 + 0.5 * Math.log(l.E / 13))); }
       w.score = e - 0.6 * w.rough + 0.1 * Math.min(w.net, 400);
     }
@@ -1019,8 +1037,8 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   }
   /* R, C: the series of the rows and of the columns, more: ways that others have proposed, known: a factor that is certain below some row.
      → the most believable ways first */
-  T.bend = function (R, C, two, more, known) {
-    const H = R.n; if (H < 640) return null; const z = whiten(R.z, spectrum(R.z, 0, H)); quiet(z, C); const tab = table(z), Sp = spectrum(R.plain, 0, H); tab.grid = Math.min(1, Math.max(at(Sp, 1 / 8, 1), at(Sp, 2 / 8, 1), at(Sp, 3 / 8, 1)) / 60);   // a file that never was a JPEG has no block grid, and then lines have no copies
+  T.bend = function (R, C, two, more, known, film) {
+    const H = R.n; if (H < 640) return null; FILM = film ? 1 : 0; const z = whiten(R.z, spectrum(R.z, 0, H)); quiet(z, C); const tab = table(z), Sp = spectrum(R.plain, 0, H); tab.film = film; tab.grid = Math.min(1, Math.max(at(Sp, 1 / 8, 1), at(Sp, 2 / 8, 1), at(Sp, 3 / 8, 1)) / 60);   // a file that never was a JPEG has no block grid, and then lines have no copies
     const cand = walks(tab).flatMap(r => [knots(tab, r, false), knots(tab, r, true)]); for (const p of shapes(tab).slice(0, 10).concat(known ? leadIns(tab, known) : [])) cand.push(Object.assign(fromShape(p, H), { stage: 2 })); for (const w of more || []) cand.push(Object.assign(copy(w), { stage: 3 }));
     if (!cand.length) return { strong: 0, ways: [], tab }; let ways = cand.map(c => polish(tab, c, c.stage)).sort((p, q) => q.net - p.net), strong = ways[0].net; const done = []; if (!(strong > 0)) return { strong: 0, ways: [], tab };
     ways = ways.map(w => { if (done.length >= 8 || w.net < 0.35 * strong || done.some(q => apart(q, w, H) < 0.001)) return w; done.push(w); return refine(tab, w, 1); }); strong = Math.max(...ways.map(w => w.net));
@@ -1050,7 +1068,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   T.bend.join = function (o, acc, R, C, two) {
     const H = R.n; if (H < 640) return o; const found = o.found && o.clear, tips = [], most = q => Math.max(0, ...q.map(x => x.net)), clearly = (v, x) => v - x > 6 + 0.05 * v;
     if (o.found || o.whole) { const y0 = o.found ? o.y0 + (o.ramp || 0) / 2 : 4, y1 = o.found ? o.y1 : H; if (o.ramp) tips.push(wayOf(o, H)); tips.push(wayOf({ y0, y1, k: o.k }, H)); for (const q of (o.ranked || []).slice(1, 4)) tips.push(wayOf({ y0, y1, k: q.s }, H)); }
-    const { ways, tab } = T.bend(R, C, two, tips, found && o), old = found && wayOf(o, H), own = found && worthOf(tab, trail(tab.y, old)).all, white = () => R.w || (R.w = whiten(R.z, spectrum(R.z, 0, H)));
+    const { ways, tab } = T.bend(R, C, two, tips, found && o, acc.film), old = found && wayOf(o, H), own = found && worthOf(tab, trail(tab.y, old)).all, white = () => R.w || (R.w = whiten(R.z, spectrum(R.z, 0, H)));
     const answer = (w, sure) => {
       const rest = ways.filter(q => apart(q, w, H) > 0.012), grown = q => clearly(q.net, steadyNet(tab, q)), p = plain(w, H, grown(w)), q = Object.assign({}, o, p, { found: true, whole: null, clear: true, margin: rest.length ? w.score - rest[0].score : 30, power: w.net, followed: true, above: null, below: null }); q.sure = !!sure || (q.margin > 6 && w.net > 45 && w.score > 3);
       q.ranked = [{ s: p.k, e: w.score, p }]; if (rest.length) { const n = plain(rest[0], H, grown(rest[0])); q.ranked.push({ s: n.k, e: rest[0].score, p: n }); }
@@ -1074,6 +1092,333 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   };
   T.bend.trail = trail; T.bend.factor = factor; T.bend.apart = apart; T.bend.explains = explains; T.bend.sum = sum; T.bend._ = { leadIns, wayOf, steadyNet, proven, refine, table, quiet, walks, shapes, polish, worthOf, rank, knots, fromShape, plain };
 
+  if (typeof module !== "undefined" && module.exports) module.exports = AF;
+})(typeof globalThis !== "undefined" ? globalThis : this);
+
+/* 还原尺 unstretch — Copyright (C) 2026 songj33
+   SPDX-License-Identifier: GPL-3.0-only */
+/* Ruler 1 for films: the same trace, read from many frames at once. No DOM. */
+(function (root) {
+  "use strict";
+  const AF = root.AF || (root.AF = {}), T = AF.trace, STRIPS = 16, CLIP = 8, TAU = 2 * Math.PI, F = T.film = {};
+
+  /* What a frame leaves behind is small: whole numbers that fit into two bytes. */
+  F.begin = (W, H) => { const at = n => Int32Array.from({ length: STRIPS + 1 }, (v, j) => Math.ceil(j * n / STRIPS)); return { W, H, frames: [], xs: at(W), ys: at(H) }; };
+  /* the same numbers as T.tile gathers, for one whole frame */
+  F.add = function (film, g) {
+    const { W, H, xs, ys } = film, mk = n => ({ A: new Uint16Array(n * STRIPS), L: new Uint16Array(n * STRIPS), B: new Uint16Array(n * STRIPS) }), row = mk(H), col = mk(W), ca = new Int32Array(W), cb = new Int32Array(W), cl = new Int32Array(W);
+    for (let s = 0; s < STRIPS; s++) {
+      ca.fill(0); cb.fill(0); cl.fill(0);
+      for (let y = Math.max(1, ys[s]), e = Math.min(H - 1, ys[s + 1]); y < e; y++) for (let j = 0; j < STRIPS; j++) {
+        let a = 0, b = 0, l = 0; const x1 = Math.min(W - 1, xs[j + 1]);
+        for (let x = Math.max(1, xs[j]), i = y * W + x; x < x1; x++, i++) {
+          const v = g[i], c = v << 1; let d = c - g[i - W] - g[i + W], h = c - g[i - 1] - g[i + 1]; if (d < 0) d = -d; if (h < 0) h = -h;
+          if (d <= 1) b++; a += d < CLIP ? d : CLIP; l += v; if (h <= 1) cb[x]++; ca[x] += h < CLIP ? h : CLIP; cl[x] += v;
+        } const q = y * STRIPS + j; row.A[q] = a; row.B[q] = b; row.L[q] = l;
+      }
+      for (let x = 1, q = STRIPS + s; x < W - 1; x++, q += STRIPS) { col.A[q] = ca[x]; col.B[q] = cb[x]; col.L[q] = cl[x]; }
+    }
+    film.frames.push({ row, col });
+  };
+
+  /* The sum over the frames, each strip of columns with weights of its own: w[t][0] for even strips, w[t][1] for odd ones. */
+  F.sum = function (film, w) {
+    const { W, H, frames } = film, acc = T.begin(W, H), cx = new Float64Array(STRIPS), cy = new Float64Array(STRIPS), tot = [0, 0];
+    for (let x = 1; x < W - 1; x++) cx[acc.sx[x]]++; for (let y = 1; y < H - 1; y++) cy[Math.min(STRIPS - 1, Math.floor(y * STRIPS / H))]++;
+    frames.forEach((f, t) => {
+      const g = w ? w[t] : [1, 1], m = (g[0] + g[1]) / 2; if (!m) return; tot[0] += g[0]; tot[1] += g[1];
+      for (const q of ["A", "B", "L"]) { const a = acc.row[q], b = f.row[q], c = acc.col[q], d = f.col[q]; for (let i = 0; i < a.length; i += 2) { a[i] += g[0] * b[i]; a[i + 1] += g[1] * b[i + 1]; } for (let i = 0; i < c.length; i++) c[i] += m * d[i]; }
+    });
+    for (let y = 1; y < H - 1; y++) for (let j = 0; j < STRIPS; j++) acc.row.C[y * STRIPS + j] = tot[j & 1] * cx[j];
+    for (let x = 1; x < W - 1; x++) for (let j = 0; j < STRIPS; j++) acc.col.C[x * STRIPS + j] = (tot[0] + tot[1]) / 2 * cy[j];
+    acc.row.big = acc.col.big = 64; acc.film = true; return acc;
+  };
+
+  /* the row statistics of a few neighbouring frames together */
+  function few(film, fs) {
+    const { W, H } = film, acc = T.begin(W, H), cx = new Float64Array(STRIPS); for (let x = 1; x < W - 1; x++) cx[acc.sx[x]] += fs.length;
+    for (const f of fs) for (const q of ["A", "B", "L"]) { const a = acc.row[q], b = f.row[q]; for (let i = 0; i < a.length; i++) a[i] += b[i]; }
+    for (let y = 1; y < H - 1; y++) for (let j = 0; j < STRIPS; j++) acc.row.C[y * STRIPS + j] = cx[j]; acc.row.big = 64; return acc.row;
+  }
+  /* the noise around every frequency */
+  function level(P, nf, n) {
+    const u = nf / n, M = nf >> 1, hw = Math.round(Math.max(24 * u, 0.012 * nf)), step = Math.max(1, hw >> 2), v = [], o = new Float32Array(M + 1);
+    for (let i = 0; i <= M + step; i += step) { const s = []; for (let q = Math.max(2, i - hw); q < Math.min(M, i + hw); q += Math.max(1, u >> 1)) s.push(P[q]); v.push(T._.median(s) / Math.LN2 + 1e-12); }
+    for (let i = 0; i <= M; i++) { const k = Math.floor(i / step), f = i / step - k; o[i] = v[k] * (1 - f) + v[k + 1] * f; } return o;
+  }
+  /* Spectra of many series over the rows a..b, every one divided by the noise they have in common */
+  function spectra(zs, a, b) {
+    const n = b - a; let nf = 256; while (nf < 2 * n) nf <<= 1; const M = nf >> 1, fft = T.fft(nf), h = Float64Array.from({ length: n }, (v, i) => 0.5 - 0.5 * Math.cos(TAU * (i + 0.5) / n)), mean = new Float32Array(M + 1), X = zs.map(z => {
+      const re = new Float64Array(nf), im = new Float64Array(nf); for (let i = 0; i < n; i++) re[i] = z[a + i] * h[i]; fft(re, im); let e = 0; for (let i = 0; i <= M; i++) e += re[i] * re[i] + im[i] * im[i]; const g = 1 / Math.sqrt(e / M || 1), r = new Float32Array(M + 1), q = new Float32Array(M + 1); for (let i = 0; i <= M; i++) { r[i] = re[i] * g; q[i] = im[i] * g; mean[i] += (r[i] * r[i] + q[i] * q[i]) / zs.length; } return { r, q }; });
+    const v = level(mean, nf, n); for (let i = 0; i <= M; i++) v[i] = 1 / Math.sqrt(v[i]); for (const { r, q } of X) for (let i = 0; i <= M; i++) { r[i] *= v[i]; q[i] *= v[i]; } return { X, nf, n, M };
+  }
+  /* Which frames agree on a line? After every full picture a codec mostly moves old picture parts around, and
+     the trace in them moves along: such frames blur the sum. The weights are learnt on one half of the
+     strips and used on the other, so chance agreement gains nothing by it. */
+  F.lines = function (film) {
+    const H = film.H, N = film.frames.length, U = N >= 40 ? 2 : 1, out = []; if (!film.half) { film.half = []; for (let t = 0; t < N; t += U) { const st = few(film, film.frames.slice(t, t + U)); film.half.push([T.series(st, j => !(j & 1)).z, T.series(st, j => j & 1).z]); } }
+    for (const [p, q] of [[0, 1], [0.3, 1], [0.5, 1], [0.7, 1], [0.3, 0.75]]) {
+      const a = Math.round(p * H), b = Math.round(q * H) - (q === 1 ? 2 : 0); if (b - a < 256) continue; const E = spectra(film.half.map(z => z[0]), a, b), O = spectra(film.half.map(z => z[1]), a, b), { nf, n, M } = E, K = E.X.length, S = new Float32Array(M + 1), V = new Float32Array(2 * (M + 1));
+      for (let i = 0; i <= M; i++) {
+        let ur = 0, ui = 0; for (let t = 0; t < K; t++) { const r = E.X[t].r[i] + O.X[t].r[i], m = E.X[t].q[i] + O.X[t].q[i], g = Math.sqrt(r * r + m * m); ur += g * r; ui += g * m; } const g = Math.hypot(ur, ui) || 1; ur /= g; ui /= g; V[2 * i] = ur; V[2 * i + 1] = ui;
+        let yr = 0, yi = 0, w2 = 1e-9; for (let t = 0; t < K; t++) { const e = E.X[t], o = O.X[t], we = Math.max(0, e.r[i] * ur + e.q[i] * ui), wo = Math.max(0, o.r[i] * ur + o.q[i] * ui); yr += wo * e.r[i] + we * o.r[i]; yi += wo * e.q[i] + we * o.q[i]; w2 += we * we + wo * wo; } S[i] = (yr * yr + yi * yi) / w2;
+      }
+      const v = level(S, nf, n); for (let i = 0; i <= M; i++) S[i] /= v[i];
+      const Y = { P: S, nf, n, M, big: 64 }; for (const l of T._.peaks(Y, 12)) {
+        if (T._.sideline(Y, l.f, l.p)) continue;
+        const i = Math.round(l.f * nf), w = []; for (let t = 0; t < N; t++) { const k = Math.floor(t / U), e = E.X[k], o = O.X[k]; w.push([Math.max(0, o.r[i] * V[2 * i] + o.q[i] * V[2 * i + 1]), Math.max(0, e.r[i] * V[2 * i] + e.q[i] * V[2 * i + 1])]); } out.push({ f: l.f, p: l.p, a, b, w });
+      }
+    }
+    out.sort((x, y) => y.p - x.p); return out;
+  };
+  /* Only frames of the shot the film begins with, and none twice. */
+  F.shot = function (film) {
+    const { H, frames } = film, map = frames.map(f => { const o = new Float32Array(16 * STRIPS), L = f.row.L; for (let y = 0; y < H; y++) { const r = Math.min(15, Math.floor(y * 16 / H)) * STRIPS; for (let j = 0; j < STRIPS; j++) o[r + j] += L[y * STRIPS + j]; } const g = 16 / H / Math.max(1, film.W / STRIPS); for (let i = 0; i < o.length; i++) o[i] *= g; return o; });
+    const far = (a, b) => { let v = 0; for (let i = 0; i < a.length; i++) v += Math.abs(a[i] - b[i]); return v / a.length; }, same = (a, b) => { for (let i = 0; i < a.length; i += 7) if (a[i] !== b[i]) return false; return true; }, step = map.map((m, t) => t ? far(m, map[t - 1]) : 0), usual = T._.median(step.slice(1)) || 0, shots = [[]];
+    frames.forEach((f, t) => { if (t && step[t] > 9 && step[t] > 6 * usual) shots.push([]); if (t && step[t] === 0 && same(f.row.A, frames[t - 1].row.A)) return; shots[shots.length - 1].push(f); });
+    const s = shots[0].length >= 12 ? shots[0] : shots.reduce((p, q) => q.length > p.length ? q : p); return { W: film.W, H, frames: s, xs: film.xs, ys: film.ys };
+  };
+  /* film → what its pixels say, in the words of T.analyse. Three readings: all frames alike, and twice the frames that agree
+     best on one line. The clearest one counts; if another is just as certain of something else, both stay open. */
+  F.read = function (film) {
+    const s = F.shot(film), H = s.H, n = s.frames.length, seen = [], rate = o => !o.found ? (o.whole && o.whole.sure ? 0.5 : 0) : (o.sure ? 3e6 : o.clear ? 2e6 : 1e6) + Math.min(9e5, o.power); if (n < 6) return { found: false, whole: null, uniform: null, lines: [], power: 0, frames: n, few: true };
+    const all = [T.analyse(F.sum(s))]; if (!(all[0].sure && !all[0].blind && all[0].power > 300)) for (const l of F.lines(s)) { if (seen.length > 1) break; if (seen.some(f => Math.abs(f - l.f) < 3 / H)) continue; seen.push(l.f); all.push(T.analyse(F.sum(s, l.w))); }
+    const o = all.reduce((p, q) => rate(q) > rate(p) ? q : p), way = q => ({ y0: q.y0, y1: q.y1, k: q.k, ramp: q.ramp || 0, kx: 1, curve: q.curve }); o.frames = n;
+    const no = o.found && all.find(q => q !== o && q.found && q.sure && Math.abs(q.k / o.k - 1) > 0.015 && AF.apart(way(q), way(o), H) > 0.02 * H); if (no) { o.sure = false; o.margin = 0; o.ranked = [o.ranked[0], { s: no.k, e: no.score || 0, p: way(no) }]; }
+    return o;
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = AF;
+})(typeof globalThis !== "undefined" ? globalThis : this);
+
+/* 还原尺 unstretch — Copyright (C) 2026 songj33
+   SPDX-License-Identifier: GPL-3.0-only */
+/* Ruler 4, for films only: the shake of the camera. No DOM.
+
+   Nobody holds a phone quite still. From one frame to the next the whole background slides a little, and
+   whatever is far away or flat slides like a plane: eight numbers describe where every point of it goes.
+   A filter that pulls the rows below some row by k also makes everything there move up and down k times as
+   far, but not sideways, and no camera movement can do that. So undo a proposed stretch in the tracks, fit
+   the eight numbers to every pair of frames, and see how much is left unexplained. The stretch that leaves
+   the least is the answer. This is about where things are, not about pixels, so a platform may save the
+   film as badly as it likes.
+   It needs a camera that moves (a tripod says nothing) and a background that is mostly still. Captions laid
+   over the film are left out, and so are the parts of the picture where somebody moves about.
+   Things at different distances are what can imitate a stretch: when the camera travels, the near ones slide
+   further. They do so sideways as well, and not in step with the trembling, so other explanations are tried
+   too, and where one of them does nearly as well there is no reading. */
+(function (root) {
+  "use strict";
+  const AF = root.AF || (root.AF = {}), K = AF.shake = {};
+  const R = 7, SIDE = 2 * R + 1, AREA = SIDE * SIDE, BANDS = 16, EACH = 12, ACROSS = 12;
+
+  /* Points are followed as the frames come in, from a frame to the one about an eighth of a second later: a trembling hand turns
+     the phone, and turning moves near and far alike. Over longer times it also travels, and then near things slide past far ones.
+     Where the picture moves fast, half of that time is enough. Only the last few frames are kept. */
+  K.begin = (w, h) => ({ w, h, late: [], pairs: [], fast: [], dt: 0.133, begun: null, again: false });
+  /* g: one small grey picture, t: its time in seconds. A film may be run more than once. */
+  K.add = function (store, g, t) {
+    const { late, pairs, w, h } = store; if (t === undefined) t = late.length ? late[late.length - 1].t + 1 / 30 : 0; if (late.length && (t <= late[late.length - 1].t || t > late[late.length - 1].t + 0.5)) { store.again = store.again || t <= late[late.length - 1].t; late.length = 0; } if (store.begun === null) store.begun = t; const f = { g, t, pyr: null }; late.push(f);
+    let a = null; for (const q of late) if (q !== f && (!a || Math.abs(t - q.t - store.dt) < Math.abs(t - a.t - store.dt))) a = q;
+    const gap = store.again ? 0.03 : t - store.begun < 3.1 ? 0.06 : 0.12; if (a && Math.abs(t - a.t - store.dt) < 0.36 * store.dt && !pairs.some(p => Math.abs(p.t - a.t) < gap - 0.002)) { const q = follow(a, f, w, h); if (q.length >= 4 * 40) { pairs.push({ t: a.t, q }); if (store.fast.length < 9) { const d = []; for (let i = 0; i < q.length; i += 4) d.push(Math.hypot(q[i + 2] - q[i], q[i + 3] - q[i + 1])); store.fast.push(middle(d)); if (store.fast.length === 5 && middle(store.fast) > 8) store.dt = 0.067; } } else pairs.push({ t: a.t, q: null }); }
+    while (late.length && t - late[0].t > 0.2) late.shift();
+  };
+  const middle = a => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
+
+  /* ------------------------------------------------------------ following points from one frame to another */
+  function pyramid(f, w, h) {
+    if (f.pyr) return f.pyr; const out = [{ g: f.g, w, h }];
+    while (out.length < 4 && Math.min(out[out.length - 1].w, out[out.length - 1].h) > 90) { const p = out[out.length - 1], W = p.w >> 1, H = p.h >> 1, g = new Float32Array(W * H), a = p.g, v = p.w; for (let y = 0; y < H; y++) for (let x = 0, i = y * W, j = 2 * y * v; x < W; x++, i++, j += 2) g[i] = (a[j] + a[j + 1] + a[j + v] + a[j + v + 1]) / 4; out.push({ g, w: W, h: H }); }
+    return f.pyr = out;
+  }
+  /* corners, the best one of every small square, and about as many in every band of rows and at either side */
+  function corners(f, w, h) {
+    const { g, w: W, h: H } = pyramid(f, w, h)[1] || { g: f.g, w, h }, n = W * H, xx = new Float32Array(n), xy = new Float32Array(n), yy = new Float32Array(n), up = W < w ? 2 : 1, C = up === 2 ? 9 : 18, edge = Math.ceil((R + 2) / up);
+    for (let y = 1; y < H - 1; y++) for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) { const a = g[i + 1] - g[i - 1], b = g[i + W] - g[i - W]; xx[i] = a * a; xy[i] = a * b; yy[i] = b * b; }
+    const blur = a => { const t = new Float32Array(n), o = new Float32Array(n); for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) { s += a[y * W + x]; if (x > 4) s -= a[y * W + x - 5]; if (x > 3) t[y * W + x - 2] = s; } } for (let x = 0; x < W; x++) { let s = 0; for (let y = 0; y < H; y++) { s += t[y * W + x]; if (y > 4) s -= t[(y - 5) * W + x]; if (y > 3) o[(y - 2) * W + x] = s; } } return o; };
+    const a = blur(xx), b = blur(xy), c = blur(yy), band = Array.from({ length: BANDS }, () => []);
+    for (let cy = 0; cy < H; cy += C) for (let cx = 0; cx < W; cx += C) { let best = 60, at = -1; for (let y = Math.max(edge, cy); y < Math.min(H - edge, cy + C); y++) for (let x = Math.max(edge, cx), i = y * W + x; x < Math.min(W - edge, cx + C); x++, i++) { const m = (a[i] + c[i]) / 2, d = (a[i] - c[i]) / 2, v = m - Math.sqrt(d * d + b[i] * b[i]); if (v > best) { best = v; at = i; } } if (at >= 0) { const y = (at / W) | 0, x = at - y * W; band[Math.min(BANDS - 1, Math.floor(y * BANDS / H))].push([best, x * up, y * up]); } }
+    // people stand in the middle and have the strongest corners; the background has its own share at either side
+    return band.flatMap(q => { q.sort((p, r) => r[0] - p[0]); const zone = [[], [], []]; for (const c of q) { const z = zone[c[1] < 0.3 * w ? 0 : c[1] > 0.7 * w ? 2 : 1]; if (z.length < EACH) z.push(c); } return zone.flat(); });
+  }
+  const T = new Float32Array(AREA), GX = new Float32Array(AREA), GY = new Float32Array(AREA), out = new Float64Array(3);
+  /* Lucas and Kanade's method on one level: the shift of the patch around (x, y), beginning with (dx, dy). Changes of brightness are allowed for. */
+  function lk(A, B, x, y, dx, dy, turns) {
+    const w = A.w, h = A.h, a = A.g, b = B.g; out[2] = 0; if (x < R + 1 || y < R + 1 || x >= w - R - 2 || y >= h - R - 2) return false;
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy), w10 = (1 - fx) * fy, w11 = fx * fy; let sx = 0, sy = 0, xx = 0, xy = 0, yy = 0;
+    for (let j = -R, k = 0; j <= R; j++) for (let i = -R, p = (y0 + j) * w + x0 - R; i <= R; i++, p++, k++) {
+      let t, u, v; if (fx === 0 && fy === 0) { t = a[p]; u = (a[p + 1] - a[p - 1]) / 2; v = (a[p + w] - a[p - w]) / 2; }
+      else { t = w00 * a[p] + w01 * a[p + 1] + w10 * a[p + w] + w11 * a[p + w + 1]; u = (w00 * (a[p + 1] - a[p - 1]) + w01 * (a[p + 2] - a[p]) + w10 * (a[p + w + 1] - a[p + w - 1]) + w11 * (a[p + w + 2] - a[p + w])) / 2; v = (w00 * (a[p + w] - a[p - w]) + w01 * (a[p + w + 1] - a[p - w + 1]) + w10 * (a[p + 2 * w] - a[p]) + w11 * (a[p + 2 * w + 1] - a[p + 1])) / 2; }
+      T[k] = t; GX[k] = u; GY[k] = v; sx += u; sy += v; xx += u * u; xy += u * v; yy += v * v;
+    }
+    xx -= sx * sx / AREA; xy -= sx * sy / AREA; yy -= sy * sy / AREA; const det = xx * yy - xy * xy; if (det < 1e-3 * (xx + yy) * (xx + yy) || xx + yy < 20) return false; let e = 0;
+    for (let n = 0; n < turns; n++) {
+      const X = x + dx, Y = y + dy; if (!(X >= R + 1 && Y >= R + 1 && X < w - R - 2 && Y < h - R - 2)) return false; const X0 = Math.floor(X), Y0 = Math.floor(Y), gx = X - X0, gy = Y - Y0, c00 = (1 - gx) * (1 - gy), c01 = gx * (1 - gy), c10 = (1 - gx) * gy, c11 = gx * gy; let s = 0, bx = 0, by = 0; e = 0;
+      for (let j = -R, k = 0; j <= R; j++) for (let i = -R, p = (Y0 + j) * w + X0 - R; i <= R; i++, p++, k++) { const d = c00 * b[p] + c01 * b[p + 1] + c10 * b[p + w] + c11 * b[p + w + 1] - T[k]; s += d; bx += d * GX[k]; by += d * GY[k]; e += d * d; }
+      e = e / AREA - (s / AREA) * (s / AREA); bx -= s * sx / AREA; by -= s * sy / AREA; const ux = (xy * by - yy * bx) / det, uy = (xy * bx - xx * by) / det; dx += ux; dy += uy; if (ux * ux + uy * uy < 1e-4) break;
+    }
+    out[0] = dx; out[1] = dy; out[2] = e; return true;
+  }
+  /* points of frame a found again in frame b, and back again to where they came from */
+  function follow(fa, fb, w, h) {
+    const A = pyramid(fa, w, h), B = pyramid(fb, w, h), q = [];
+    for (const [, x, y] of corners(fa, w, h)) {
+      let dx = 0, dy = 0, ok = true; for (let l = A.length - 1; l >= 0; l--) { const s = 1 << l, o = l ? (0.5 - s / 2) / s : 0; if (lk(A[l], B[l], x / s + o, y / s + o, dx, dy, l ? 5 : 9)) { dx = out[0]; dy = out[1]; } else if (!l) ok = false; if (l) { dx *= 2; dy *= 2; } }
+      if (!ok || Math.abs(dx) > 0.25 * w || Math.abs(dy) > 0.25 * h || !lk(B[0], A[0], x + dx, y + dy, -dx, -dy, 6)) continue; const ex = dx + out[0], ey = dy + out[1]; if (ex * ex + ey * ey < 0.09) q.push(x, y, x + dx, y + dy);
+    } return q;
+  }
+  /* all that was followed, ready to be read; null if it is too little */
+  K.tracks = function (store) { store.late.length = 0; return K.pack(store.pairs.filter(p => p.q).sort((a, b) => a.t - b.t).map(p => p.q), store.w, store.h); };
+  /* Text, marks and frames laid over a film stand perfectly still while the picture moves. Leave their points out. */
+  function bare(pairs, w, h) {
+    const s = w / ACROSS, nc = ACROSS * Math.ceil(h / s), all = new Float64Array(nc), still = new Float64Array(nc), live = pairs.map(q => { const d = []; for (let i = 0; i < q.length; i += 4) d.push(Math.hypot(q[i + 2] - q[i], q[i + 3] - q[i + 1])); return middle(d) > 0.5; }), at = (q, i) => Math.min(ACROSS - 1, Math.floor(q[i] / s)) + ACROSS * Math.min(nc / ACROSS - 1, Math.floor(q[i + 1] / s)), rests = (q, i) => Math.abs(q[i + 2] - q[i]) < 0.12 && Math.abs(q[i + 3] - q[i + 1]) < 0.12;
+    if (live.filter(v => v).length < 6) return pairs; pairs.forEach((q, g) => { if (live[g]) for (let i = 0; i < q.length; i += 4) { const c = at(q, i); all[c]++; if (rests(q, i)) still[c]++; } });
+    return pairs.map(q => { const o = []; for (let i = 0; i < q.length; i += 4) { const c = at(q, i); if (still[c] >= 5 && still[c] > 0.3 * all[c] && rests(q, i)) continue; o.push(q[i], q[i + 1], q[i + 2], q[i + 3]); } return o; }).filter(q => q.length >= 4 * 30);
+  }
+  /* the tracks as numbers: columns from the middle, rows from the middle of the source picture, both in picture heights */
+  K.pack = function (pairs, w, h) {
+    pairs = bare(pairs, w, h); if (pairs.length < 6) return null;
+    const start = [0]; let n = 0; for (const q of pairs) start.push(n += q.length >> 2); const X = new Float64Array(n), Y = new Float64Array(n), U = new Float64Array(n), V = new Float64Array(n), cell = new Int32Array(n), dx = [], dy = []; let i = 0; const s = w / ACROSS, down = Math.ceil(h / s);
+    for (const q of pairs) for (let j = 0; j < q.length; j += 4, i++) { X[i] = (q[j] - w / 2) / h; Y[i] = (q[j + 1] + 0.5) / h; U[i] = (q[j + 2] - w / 2) / h; V[i] = (q[j + 3] + 0.5) / h; cell[i] = Math.min(ACROSS - 1, Math.floor(q[j] / s)) + ACROSS * Math.min(down - 1, Math.floor(q[j + 1] / s)); dx.push(Math.abs(q[j + 2] - q[j])); dy.push(Math.abs(q[j + 3] - q[j + 1])); }
+    const tr = { w, h, n, pairs: pairs.length, start, X, Y, U, V, cell, cells: ACROSS * down, soft: 0.3 / h, w0: new Float64Array(n).fill(1), pr: new Float64Array(n).fill(1), move: [middle(dx), middle(dy)] };
+    // begin with the sides, where there is seldom anybody
+    for (let i = 0; i < n; i++) tr.pr[i] = tr.w0[i] = Math.abs(X[i]) * h / w > 0.26 ? 1 : 0.15; ground(tr, [null]); ground(tr, [null]); level(tr);
+    const dxb = [], dyb = []; for (let i = 0; i < n; i++) if (tr.pr[i] > 0.5) { dxb.push(Math.abs(U[i] - X[i]) * h); dyb.push(Math.abs(V[i] - Y[i]) * h); } if (dxb.length > 200) tr.move = [middle(dxb), middle(dyb)];
+    return tr;
+  };
+  /* How finely can points be followed here? Seen from what the camera's movement leaves over in the ground. Then the cost of doing nothing. */
+  function level(tr) { const r = new Float64Array(tr.n); cost(tr, null, 12, tr.w0, 0, null, null, r); const good = []; for (let i = 0; i < tr.n; i++) if (tr.pr[i] > 0.5) good.push(Math.sqrt(r[i])); tr.soft = Math.max(0.06, Math.min(0.4, 1.5 * middle(good) * tr.h)) / tr.h; tr.base = cost(tr, null, 8, tr.w0); tr.total = tr.base.reduce((a, b) => a + b, 0); tr.mass = tr.pr.reduce((a, b) => a + b, 0); tr.misfit = tr.total / tr.mass; }
+  /* What is ground, and what moves by itself? People stay in the same part of the picture for a few seconds. Squares in which the points
+     hardly ever go along with the camera count little from here on. ps: with nothing undone, and with the stretch that is being considered. */
+  function ground(tr, ps) {
+    const best = new Float64Array(tr.cells), much = new Float64Array(tr.cells); for (let i = 0; i < tr.n; i++) much[tr.cell[i]]++;
+    for (const p of ps) { const r = new Float64Array(tr.n), b = new Float64Array(tr.cells), cc = 1 / (tr.soft * tr.soft); cost(tr, p, 10, null, 0, null, null, r); for (let i = 0; i < tr.n; i++) b[tr.cell[i]] += 1 / (1 + r[i] * cc); for (let c = 0; c < tr.cells; c++) if (much[c]) best[c] = Math.max(best[c], b[c] / much[c]); }
+    const order = []; for (let c = 0; c < tr.cells; c++) if (much[c] >= 6) order.push([best[c], much[c]]); order.sort((a, b) => b[0] - a[0]); let sum = 0, top = 1; const all = order.reduce((a, b) => a + b[1], 0); for (const [v, m] of order) { sum += m; if (sum > 0.12 * all) { top = v; break; } }
+    for (let i = 0; i < tr.n; i++) { const c = tr.cell[i], t = much[c] < 6 ? 0.5 : (best[c] / top - 0.4) / 0.4; tr.pr[i] = Math.max(0.03, Math.min(1, t)); tr.w0[i] = tr.pr[i]; }
+  }
+
+  /* ------------------------------------------------------------ how well does a stretch explain the tracks? */
+  /* original row of picture row y (both 0..1) under p = { y0, k, ramp, y1 }, and the factor there */
+  let S1 = 1; function un(y, p) {
+    const { y0, k, ramp, y1 } = p; if (y <= y0) { S1 = 1; return y; } if (y > y1) { const u = un(y1, p); S1 = 1; return u + y - y1; } const t = y - y0;
+    if (ramp > 1e-6) { const a = (k - 1) / ramp; if (Math.abs(a) < 1e-9) { S1 = 1; return y; } if (t < ramp) { S1 = 1 + a * t; return y0 + Math.log(S1) / a; } S1 = k; return y0 + Math.log(k) / a + (t - ramp) / k; }
+    S1 = k; return y0 + t / k;
+  }
+  const M = Array.from({ length: 9 }, () => new Float64Array(10)), th = new Float64Array(9);
+  function solve(N) {
+    for (let i = 0; i < N; i++) { let p = i; for (let r = i + 1; r < N; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r; if (Math.abs(M[p][i]) < 1e-15) return false; if (p !== i) { const t = M[i]; M[i] = M[p]; M[p] = t; } for (let r = i + 1; r < N; r++) { const f = M[r][i] / M[i][i]; if (f) for (let c = i; c <= N; c++) M[r][c] -= f * M[i][c]; } }
+    for (let i = N - 1; i >= 0; i--) { let v = M[i][N]; for (let c = i + 1; c < N; c++) v -= M[i][c] * th[c]; th[i] = v / M[i][i]; } return true;
+  }
+  const buf = { n: 0 }; function room(n) { if (buf.n < n) { buf.n = n; for (const k of ["x", "y", "u", "v", "sx", "sy", "w", "g"]) buf[k] = new Float64Array(n); } return buf; }
+  /* What is left unexplained in every pair of frames after undoing p. how: what the stretch does to a point below its start —
+     0 pulls the rows; 1 pulls sideways instead; 2 both alike, as if the part below were nearer to the camera. */
+  function cost(tr, p, turns, keep, how, each, ways, raw) {
+    const { X, Y, U, V, start, pairs, soft, pr } = tr, res = new Float64Array(pairs), b = room(tr.n), cc = 1 / (soft * soft), slip = !!(p && p.slip), N = slip ? 9 : 8, bg = b.g;
+    for (let g = 0; g < pairs; g++) {
+      const a = start[g], n = start[g + 1] - a; let J = 0;
+      for (let i = 0; i < n; i++) {
+        const j = a + i; let x = X[j], u = U[j], y = Y[j], v = V[j], sx = 1, sy = 1; if (p) { const yy = un(y, p), s = S1, vv = un(v, p), t = S1; if (how !== 1) { y = yy; v = vv; sy = s; } if (how) { x /= s; u /= t; sx = s; } }
+        b.x[i] = x; b.u[i] = u; b.y[i] = y - 0.5; b.v[i] = v - 0.5; b.sx[i] = sx * sx; b.sy[i] = sy * sy; b.w[i] = tr.w0[j]; if (slip) bg[i] = p && how !== 1 && sy > 1 ? 1 - 1 / sy : 0;
+      }
+      const { x: bx, y: by, u: bu, v: bv, sx: bsx, sy: bsy, w: bw } = b;
+      for (let it = 0; it <= turns; it++) {
+        if (it) { J = 0; for (let i = 0; i < n; i++) { const x = bx[i], y = by[i], u = bu[i], v = bv[i], z = th[6] * x + th[7] * y, ex = th[0] + th[1] * x + th[2] * y - z * u - u + x, ey = th[3] + th[4] * x + th[5] * y - z * v - v + y - (slip ? th[8] * bg[i] : 0), e2 = ex * ex * bsx[i] + ey * ey * bsy[i], r = e2 * cc, q = pr[a + i]; if (raw && it === turns) raw[a + i] = e2; J += q * Math.log(1 + r); bw[i] = q / (1 + r); if (each && it === turns) each[a + i] = q * Math.log(1 + r); } if (it === turns) { if (ways) ways.push(Float64Array.from(th)); break; } }
+        let p00 = 0, p01 = 0, p02 = 0, p11 = 0, p12 = 0, p22 = 0, q00 = 0, q01 = 0, q02 = 0, q11 = 0, q12 = 0, q22 = 0, c0 = 0, c1 = 0, c2 = 0, d0 = 0, d1 = 0, d2 = 0, e0 = 0, e1 = 0, e2 = 0, f0 = 0, f1 = 0, f2 = 0, g66 = 0, g67 = 0, g77 = 0, h0 = 0, h1 = 0, h2 = 0, k0 = 0, k1 = 0, k2 = 0, h6 = 0, h7 = 0;
+        for (let i = 0; i < n; i++) {
+          const x = bx[i], y = by[i], u = bu[i], v = bv[i], P = bw[i] * bsx[i], Q = bw[i] * bsy[i], xu = x * u, yu = y * u, xv = x * v, yv = y * v, du = u - x, dv = v - y, Px = P * x, Py = P * y, Qx = Q * x, Qy = Q * y;
+          p00 += P; p01 += Px; p02 += Py; p11 += Px * x; p12 += Px * y; p22 += Py * y; q00 += Q; q01 += Qx; q02 += Qy; q11 += Qx * x; q12 += Qx * y; q22 += Qy * y;
+          c0 -= P * xu; c1 -= Px * xu; c2 -= Py * xu; d0 -= P * yu; d1 -= Px * yu; d2 -= Py * yu; e0 -= Q * xv; e1 -= Qx * xv; e2 -= Qy * xv; f0 -= Q * yv; f1 -= Qx * yv; f2 -= Qy * yv;
+          g66 += P * xu * xu + Q * xv * xv; g67 += P * xu * yu + Q * xv * yv; g77 += P * yu * yu + Q * yv * yv; h0 += P * du; h1 += Px * du; h2 += Py * du; k0 += Q * dv; k1 += Qx * dv; k2 += Qy * dv; h6 -= P * xu * du + Q * xv * dv; h7 -= P * yu * du + Q * yv * dv;
+        }
+        const e = 1e-9; M[0].set([p00 + e, p01, p02, 0, 0, 0, c0, d0, h0]); M[1].set([p01, p11 + e, p12, 0, 0, 0, c1, d1, h1]); M[2].set([p02, p12, p22 + e, 0, 0, 0, c2, d2, h2]); M[3].set([0, 0, 0, q00 + e, q01, q02, e0, f0, k0]); M[4].set([0, 0, 0, q01, q11 + e, q12, e1, f1, k1]); M[5].set([0, 0, 0, q02, q12, q22 + e, e2, f2, k2]); M[6].set([c0, c1, c2, e0, e1, e2, g66 + e, g67, h6]); M[7].set([d0, d1, d2, f0, f1, f2, g67, g77 + e, h7]);
+        if (slip) { let s0 = 0, s1 = 0, s2 = 0, s6 = 0, s7 = 0, s8 = 0, r8 = 0; for (let i = 0; i < n; i++) if (bg[i]) { const q = bw[i] * bsy[i] * bg[i], y = by[i], v = bv[i]; s0 -= q; s1 -= q * bx[i]; s2 -= q * y; s6 += q * bx[i] * v; s7 += q * y * v; s8 += q * bg[i]; r8 -= q * (v - y); } for (let i = 0; i < 8; i++) { M[i][9] = M[i][8]; M[i][8] = 0; } M[3][8] = s0; M[4][8] = s1; M[5][8] = s2; M[6][8] = s6; M[7][8] = s7; M[8].set([0, 0, 0, s0, s1, s2, s6, s7, s8 + 1e-6, r8]); }
+        if (!solve(N)) { J = NaN; break; }
+      }
+      res[g] = isFinite(J) ? J : tr.base ? tr.base[g] : 0; if (keep) for (let i = 0; i < n; i++) keep[a + i] = bw[i];
+    } return res;
+  }
+  const add = a => { let s = 0; for (const v of a) s += v; return s; };
+  /* explained by p, in points per track (thousandths); negative: undoing p makes it worse */
+  const gain = (tr, p, turns, how) => (tr.total - add(cost(tr, p, turns || 4, null, how))) / tr.mass * 1000;
+  const scale = (p, H) => ({ y0: p.y0 / H, k: p.k, ramp: (p.ramp || 0) / H, y1: p.y1 && p.y1 < H - 2 ? p.y1 / H : 2 });
+
+  function climb(tr, p, d, how) {
+    let best = gain(tr, p, 4, how), q = Object.assign({}, p), { y0: da, k: dk, ramp: dr, y1: de } = Object.assign({ y0: 0.02, k: 0.04, ramp: 0, y1: 0 }, d);
+    for (; da > 0.0015 || dk > 0.004; da /= 2, dk /= 2, dr /= 2, de /= 2) for (let g = 0; g < 5; g++) {
+      let moved = false; for (const [a, b, c, e] of [[da, 0, 0, 0], [-da, 0, 0, 0], [0, dk, 0, 0], [0, -dk, 0, 0]].concat(dr ? [[0, 0, dr, 0], [0, 0, -dr, 0], [da, 0, -2 * da, 0], [-da, 0, 2 * da, 0]] : [], de ? [[0, 0, 0, de], [0, 0, 0, -de]] : [])) {
+        const n = { y0: q.y0 + a, k: q.k + b, ramp: q.ramp + c, y1: q.y1 + e, slip: q.slip }; if (n.y0 < 0.04 || n.y0 > 0.95 || n.k < 0.6 || n.k > 1.9 || n.ramp < 0 || n.y0 + n.ramp > 1.35 || n.y1 < n.y0 + n.ramp + 0.08) continue;
+        const v = gain(tr, n, 4, how); if (v > best + 1e-6) { best = v; q = n; moved = true; break; }
+      } if (!moved) break;
+    } return Object.assign(q, { g: best });
+  }
+  const thin = tr => { const o = { w: tr.w, h: tr.h, pairs: tr.pairs, soft: tr.soft, start: [0] }, at = []; for (let g = 0; g < tr.pairs; g++) { for (let i = tr.start[g]; i < tr.start[g + 1]; i += 3) at.push(i); o.start.push(at.length); } for (const k of ["X", "Y", "U", "V", "w0", "pr"]) o[k] = Float64Array.from(at, i => tr[k][i]); o.n = at.length; o.mass = o.pr.reduce((a, b) => a + b, 0); o.base = cost(o, null, 6, o.w0); o.total = o.base.reduce((a, b) => a + b, 0); return o; };
+  const some = (tr, test) => { const o = { w: tr.w, h: tr.h, pairs: tr.pairs, soft: tr.soft, start: [0] }, at = []; for (let g = 0; g < tr.pairs; g++) { for (let i = tr.start[g]; i < tr.start[g + 1]; i++) if (test(i)) at.push(i); o.start.push(at.length); } for (const k of ["X", "Y", "U", "V", "w0", "pr"]) o[k] = Float64Array.from(at, i => tr[k][i]); o.n = at.length; o.mass = o.pr.reduce((a, b) => a + b, 0); return o; };
+  /* Something near and something far slide apart, each like a plane of its own. How much more would that explain, once p is undone?
+     A pulled film leaves nothing for it. In thousandths per track, less what eight more numbers per pair buy anyway. */
+  function apart(tr, p) {
+    const y = p.y0 + p.ramp / 2, up = some(tr, i => tr.Y[i] < y), low = some(tr, i => tr.Y[i] >= y), a = cost(up, p, 8), b = cost(low, p, 8), c = cost(tr, p, 8); let v = 0, n = 0, m = 0;
+    for (let g = 0; g < tr.pairs; g++) { const sum = (t, g) => { let v = 0; for (let i = t.start[g]; i < t.start[g + 1]; i++) v += t.pr[i]; return v; }, nu = sum(up, g), nl = sum(low, g); if (nu < 20 || nl < 20) continue; v += c[g] - a[g] - b[g]; n += nu + nl; m++; } return m < 4 ? null : { more: v / n * 1000, buys: 8 * m / n * 1000 * 0.4 };
+  }
+  /* The stretch that explains the tracks best, and the same for the two things that could imitate one. p: rows as shares of the height. */
+  const FULL = { y1: 2 };
+  function guess(few) {
+    const cuts = [], fades = [], more = (a, b) => b.g - a.g; for (let y0 = 0.12; y0 < 0.9; y0 += 0.04) for (const k of [0.8, 0.88, 1.1, 1.2, 1.33]) { const p = Object.assign({ y0, k, ramp: 0 }, FULL); cuts.push(Object.assign(p, { g: gain(few, p, 3) })); }
+    for (let y0 = 0.1; y0 < 0.75; y0 += 0.065) for (const ramp of [0.14, 0.28, 0.48, 0.8]) for (const k of [1.12, 1.25, 1.42]) if (y0 + ramp < 1.2) { const p = Object.assign({ y0, k, ramp }, FULL); fades.push(Object.assign(p, { g: gain(few, p, 3) })); }
+    return [cuts.sort(more), fades.sort(more)];
+  }
+  K.search = function (tr) {
+    const [cuts, fades] = guess(thin(tr)); const cut = climb(tr, cuts[0]), fade = climb(tr, fades[0], { ramp: 0.05 }); let best = fade.g > cut.g + Math.max(1, 0.04 * Math.abs(cut.g)) ? fade : cut;
+    // does it stop above the bottom edge?
+    { let e = null; for (let y1 = 0.95; y1 > best.y0 + best.ramp + 0.12; y1 -= 0.05) { const p = Object.assign({}, best, { y1 }), g = gain(tr, p, 3); if (!e || g > e.g) e = Object.assign(p, { g }); } if (e && e.g > best.g + Math.max(2, 0.06 * best.g)) { e = climb(tr, e, { y0: 0.01, k: 0.02, y1: 0.02, ramp: best.ramp ? 0.02 : 0 }); if (e.g > best.g + Math.max(3, 0.08 * best.g) && e.y1 < 0.97) best = e; } }
+    const side = climb(tr, { y0: best.y0, k: best.k, ramp: best.ramp, y1: best.y1 }, null, 1), near = climb(tr, { y0: best.y0, k: best.k, ramp: best.ramp, y1: best.y1 }, null, 2); let s1 = climb(tr, Object.assign({}, cuts[0], { g: 0 }), null, 1);
+    // where in the picture does the agreement come from? Pulled rows are pulled across the whole width.
+    const e0 = new Float64Array(tr.n), e1 = new Float64Array(tr.n), cols = new Float64Array(8), much = new Float64Array(8); cost(tr, null, 8, null, 0, e0); const now = cost(tr, best, 8, null, 0, e1); for (let i = 0; i < tr.n; i++) { const c = Math.max(0, Math.min(7, Math.floor((tr.X[i] * tr.h / tr.w + 0.5) * 8))); cols[c] += e0[i] - e1[i]; much[c] += tr.pr[i]; }
+    return { best, cut, fade, two: apart(tr, best), side: side.g > s1.g ? side : s1, near, cols: Array.from(cols, v => v / tr.mass * 1000), much: Array.from(much, v => v / tr.mass), each: now.map((v, i) => tr.base[i] - v) };
+  };
+  /* How far do the points of each band of rows move up and down, compared with what the camera's movement asks for? 1 where nothing was pulled. */
+  function profile(tr, p) {
+    const ways = [], N = 24, a = new Float64Array(N), b = new Float64Array(N), c = new Float64Array(N), keep = new Float64Array(tr.n); cost(tr, p, 8, keep, 0, null, ways); if (ways.length < tr.pairs) return [];
+    ways.forEach((t, g) => { for (let i = tr.start[g]; i < tr.start[g + 1]; i++) {
+      const x = tr.X[i], y = (p ? un(tr.Y[i], p) : tr.Y[i]) - 0.5, d = 1 + t[6] * x + t[7] * y, dv = (y + t[3] + t[4] * x + t[5] * y) / d - y, r = Math.min(N - 1, Math.floor((tr.Y[i] + tr.V[i]) / 2 * N)), o = tr.V[i] - tr.Y[i]; if (r < 0) continue; a[r] += keep[i] * o * dv; b[r] += keep[i] * dv * dv; c[r] += keep[i]; } });
+    const floor = 4 * tr.soft * tr.soft; return Array.from(a, (v, r) => [(r + 0.5) / N, v / b[r], c[r], b[r]]).filter(q => q[2] > 30 && q[3] > floor * 2);
+  }
+  /* From which factor on would a stretch that starts at a row have been noticed? Undoing one that was never there makes the tracks disagree. */
+  function limits(tr) {
+    const few = thin(tr), need = Math.max(5, 20 * tr.misfit), KS = [1.3, 1.2, 1.15, 1.1, 1.08, 1.06, 1.04], out = [], B = 6, m = Math.max(1, Math.floor(tr.pairs / B));
+    for (let y0 = 0.1; y0 < 0.89; y0 += 0.03) { let k = 9; for (const f of KS) { const c = cost(few, { y0, k: f, ramp: 0, y1: 2 }, 3); let g = 0, no = 0, n = 0; for (let q = 0; q + m <= tr.pairs; q += m) { let v = 0; for (let i = q; i < q + m; i++) v += few.base[i] - c[i]; g += v; n++; if (v < 0) no++; } if (g / few.mass * 1000 > -need || no < 0.8 * n) break; k = f; } out.push({ y: y0, k }); } return out;
+  }
+  /* Does the shake go along with a stretch that another ruler has read? 1 yes, -1 no, 0 cannot tell */
+  K.weigh = function (tr, p, H) {
+    if (Math.hypot(tr.move[0], tr.move[1]) < 0.12) return 0; const q = scale(p, H), c = cost(tr, q, 6), B = 6, m = Math.max(1, Math.floor(tr.pairs / B)); let g = 0, up = 0, n = 0; for (let a = 0; a + m <= tr.pairs; a += m) { let v = 0; for (let i = a; i < a + m; i++) v += tr.base[i] - c[i]; g += v; n++; if (v > 0) up++; }
+    const share = g / tr.mass / tr.misfit; return share > 0.02 && up >= 0.8 * n ? 1 : share < -0.02 && up <= 0.2 * n && tr.misfit < 1.7 ? -1 : 0;
+  };
+  /* tracks → what the shake says, rows in rows of a picture that is H high
+       clear   the part below moves up and down as if it were pulled, and nothing else explains that
+       sure    and by this factor, from this row
+       hint    looks like it, but things at different distances could do the same
+       limit   for a number of rows: from which factor on a stretch that starts there would have shown
+       why     why there is no reading: none (too few tracks), still, busy (people or things on the move), depth (near and far slide apart), no (nothing found) */
+  K.read = function (tr, H) {
+    const o = { found: false, clear: false, sure: false, hint: false, limit: null }; if (!tr) return Object.assign(o, { why: "none" }); Object.assign(o, { pairs: tr.pairs, tracks: tr.n, move: tr.move, misfit: tr.misfit }); if (Math.hypot(tr.move[0], tr.move[1]) < 0.12) return Object.assign(o, { why: "still" });
+    // a quick look first; what goes along with that stretch is ground as well
+    { const few = thin(tr), [c, f] = guess(few), a = climb(few, c[0]), e = climb(few, f[0], { ramp: 0.05 }); ground(tr, [null, e.g > a.g * 1.04 ? e : a]); level(tr); }
+    const r = K.search(tr), b = r.best, share = b.g / 1000 / tr.misfit, m = Math.max(1, Math.floor(tr.pairs / 8)), sum = a => a.reduce((p, q) => p + q, 0), part = []; for (let q = 0; q + m <= tr.pairs; q += m) part.push(sum(r.each.slice(q, q + m)));
+    // the same at all times, and across the whole width?
+    const mean = sum(part) / part.length, z = mean / (Math.sqrt(sum(part.map(v => (v - mean) ** 2)) / Math.max(1, part.length - 1) / part.length) + 1e-9), up = part.filter(v => v > 0).length / part.length, cols = r.cols.filter((v, i) => r.much[i] > 0.02), pro = cols.filter(v => v > 0), even = up >= 0.75 && z > (share > 0.03 ? 1.4 : 2) && pro.length >= 0.6 * cols.length && sum(pro) - sum(cols) < 0.05 * sum(pro) && Math.max(...cols) < 0.65 * sum(pro);
+    // what two planes that move by themselves would explain beyond it, and what a start that slips from frame to frame would: with things at different distances, or a filter that follows a body, that is much
+    const left = r.two ? Math.max(0, r.two.more - r.two.buys) / Math.max(1e-6, b.g) : null, far = left !== null && left >= 0.45, wild = () => { const more = gain(tr, Object.assign({}, b, { slip: 1 }), 6) - b.g; return more > 0.45 * b.g && more > 2 * tr.pairs / tr.mass * 1000; };
+    Object.assign(o, { misfit: tr.misfit, k: b.k, y0: b.y0 * H, ramp: b.ramp * H, y1: Math.min(1, b.y1) * H, gain: b.g, share, z, left });
+    if (!(b.k > 1.05 && b.k < 1.85 && b.y0 > 0.17 && b.y0 < 0.72 && share > 0.02)) o.why = tr.misfit > 1.7 ? "busy" : "no";
+    else if (b.ramp > 0.25 && b.k > 1.45) o.why = "depth";                                                              // so does a floor when the camera travels: the nearer it is, the further it slides
+    else if (r.side.g > 0.3 * b.g || r.near.g > b.g || (r.near.g > 0.9 * b.g && far)) o.why = "depth";
+    else if (!even) o.why = "busy";
+    else if (wild()) o.why = "depth";
+    else if (left !== null && !far && r.near.g <= 0.9 * b.g && share > 0.035 && z > 1.8) o.found = o.clear = o.sure = true;
+    else if (!far && left !== null || ((left === null || left < 2.6) && tr.move[1] > 0.6 * tr.move[0])) o.found = o.clear = true;     // moved up and down as much as sideways: things at different distances would have shown sideways
+    else { o.why = "depth"; o.hint = share > 0.03; }
+    if (!o.found && (share < 0.01 || Math.abs(b.k - 1) < 0.05)) o.limit = limits(tr).map(q => ({ y: q.y * H, k: q.k }));
+    o.shape = profile(tr, o.found || o.hint ? b : null).map(q => [q[0] * H, q[1]]); return o;
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = AF;
 })(typeof globalThis !== "undefined" ? globalThis : this);
 
@@ -1537,7 +1882,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
 
 /* 还原尺 unstretch — Copyright (C) 2026 songj33
    SPDX-License-Identifier: GPL-3.0-only */
-/* Runs the three automatic rulers and turns their readings into one verdict. No DOM.
+/* Runs the automatic rulers, three for a picture and four for a film, and turns their readings into one verdict. No DOM.
 
    Three possible verdicts, on purpose:
      stretched   at least one ruler measured it and no other ruler objects
@@ -1560,7 +1905,9 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   D.run = function (g, w, h, opt, tell) {
     opt = opt || {}; const all = { w, h, opt }, say = n => { all.verdict = D.fuse(all); if (tell) tell(n, all); }, clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
     let t = clock();
-    if (!opt.video) { const a = AF.trace.begin(w, h); AF.trace.tile(a, g, 0, h); const crushed = opt.quality > 0 && opt.quality < 72; all.trace = AF.trace.analyse(a, crushed); if (crushed) { all.trace.sure = all.trace.clear = false; all.trace.crushed = true; } all.trace.ms = clock() - t; say("trace"); t = clock(); }
+    if (opt.video) { all.trace = AF.trace.film.read(opt.film || AF.trace.film.begin(w, h)); all.trace.ms = clock() - t; say("trace"); t = clock();
+      all._tracks = opt.small ? AF.shake.tracks(opt.small) : null; all.shake = AF.shake.read(all._tracks, h); all.shake.ms = clock() - t; say("shake"); t = clock(); }
+    else { const a = AF.trace.begin(w, h); AF.trace.tile(a, g, 0, h); const crushed = opt.quality > 0 && opt.quality < 72; all.trace = AF.trace.analyse(a, crushed); if (crushed) { all.trace.sure = all.trace.clear = false; all.trace.crushed = true; } all.trace.ms = clock() - t; say("trace"); t = clock(); }
     const L = AF.lines.find(g, w, h); all.lines = AF.lines.solve(L); all.lines.ms = clock() - t; all._lines = L; say("lines"); t = clock();
     const R = AF.repeat.find(g, w, h); all.repeat = AF.repeat.solve(R); all._repeat = R; if (!all.repeat.found && !(all.trace && all.trace.sure)) all.repeat.limit = AF.repeat.limits(R); all.repeat.ms = clock() - t; say("repeat");
     return all;
@@ -1568,30 +1915,34 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
 
   /* Do the other rulers go along with this stretch? */
   function second(all, c) {
-    const o = { lines: 0, repeat: 0, shaky: false };
+    const o = { lines: 0, repeat: 0, shake: 0 };
     if (all._lines && all._lines.list.length) { const v = AF.lines.weigh(all._lines, c); o.lines = v.v > 5 && v.yes >= 2 ? 1 : v.v < -8 && v.no >= 2 * v.yes + 1 ? -1 : 0; }
     if (all._repeat && all.repeat && c.from !== "repeat" && all.repeat.cols >= 4) { const v = AF.repeat.weigh(all._repeat, c), n = all.repeat.cols; if (all.repeat.found && same(Object.assign({}, all.repeat, { y1: all.h }), c, all.h, 0.07)) o.repeat = 1; else if (v.v < -12 && v.no >= 4 && v.no > 0.4 * n && !v.yes) o.repeat = -1; }
+    if (all._tracks && c.from !== "shake") o.shake = all.shake.found && same(Object.assign({}, all.shake), c, all.h, 0.07) ? 1 : AF.shake.weigh(all._tracks, c, all.h);
     return o;
   }
   D.fuse = function (all) {
-    const h = all.h, T = all.trace, R = all.repeat, L = all.lines, cs = [], out = { state: "unknown", p: null, level: 0, from: [], against: [], why: "", rival: 0 };
+    const h = all.h, T = all.trace, R = all.repeat, L = all.lines, K = all.shake, cs = [], out = { state: "unknown", p: null, level: 0, from: [], against: [], why: "", rival: 0 };
     const shape = c => ({ y0: Math.round(c.y0), y1: Math.round(c.y1), k: c.k, ramp: Math.round(c.ramp || 0), kx: 1, curve: c.curve }), alike = (a, b) => same(a, b, h, 0.1);
     // a second reading of the pixels that explains them nearly as well
     const other = () => { const q = T.ranked && T.ranked[1]; if (!q) return; if (near(q.s, T.k, 0.015)) { out.vague = true; return; } out.rival = q.s; out.rivalP = q.p ? shape(q.p) : null; };
     // each reading starts with the weight its own ruler earned on test pictures; the others add or take away
     if (T && T.found) cs.push({ from: "trace", k: T.k, y0: T.y0, ramp: T.ramp, y1: T.y1, curve: T.curve, w: T.sure ? (T.margin >= 7 ? 4 : 3) : T.clear ? 2.5 : 1 });
     if (R && R.found) cs.push({ from: "repeat", k: R.k, y0: R.y0, ramp: R.ramp, y1: h, w: R.sure ? 3.5 : 1.5 });
-    for (const c of cs) { const s = second(all, c); c.s = s; if (s.lines > 0) c.w += 1; if (s.lines < 0) { c.w -= 2; c.no = "lines"; } if (s.repeat > 0) c.w += 1.5; if (s.repeat < 0) { c.w -= 2; c.no = "repeat"; } }
-    // the pixel trace often leaves two factors open; if one of them is what the patterns measure, that settles it
-    const t = cs.find(c => c.from === "trace"), r = cs.find(c => c.from === "repeat");
-    if (T && T.clear && T.ranked && r && !(t && near(t.k, r.k, 0.03))) { const q = T.ranked.find(x => near(x.s, r.k, 0.02)); if (q && !T.sure) { r.w += 1.5; r.k = q.s; r.both = true; if (t) cs.splice(cs.indexOf(t), 1); } }
-    cs.sort((a, b) => b.w - a.w); const a = cs[0], b = cs[1];
+    if (K && (K.found || K.hint)) cs.push({ from: "shake", k: K.k, y0: K.y0, ramp: K.ramp, y1: K.y1, w: K.sure ? 3.5 : K.found ? 2.5 : 1 });
+    // the pixels give the factor to a hair, but where rows are too smooth not the start; the shake sees the start
+    { const t = cs.find(c => c.from === "trace"), k = cs.find(c => c.from === "shake"); if (t && k && T.clear && near(t.k, k.k, 0.04) && (T.blind || T.back.lo < t.y0 - 0.12 * h) && !alike(t, k)) { t.y0 = k.y0; t.ramp = k.ramp; t.y1 = k.y1; delete t.curve; t.led = true; } }
+    for (const c of cs) { const s = second(all, c); c.s = s; if (s.lines > 0) c.w += 1; if (s.lines < 0) { c.w -= 2; c.no = "lines"; } if (s.repeat > 0) c.w += 1.5; if (s.repeat < 0) { c.w -= 2; c.no = "repeat"; } if (s.shake > 0) c.w += 1.5; if (s.shake < 0) { c.w -= 2; c.no = "shake"; } }
+    // the pixel trace often leaves two factors open; if one of them is what the patterns or the shake measure, that settles it
+    const t = cs.find(c => c.from === "trace"), r = cs.find(c => c.from === "repeat") || cs.find(c => c.from === "shake");
+    if (T && T.clear && T.ranked && r && !(t && near(t.k, r.k, 0.03))) { const q = T.ranked.find(x => near(x.s, r.k, r.from === "shake" ? 0.03 : 0.02)); if (q && !T.sure) { r.w += 1.5; r.k = q.s; r.both = true; if (t) cs.splice(cs.indexOf(t), 1); } }
+    cs.sort((a, b) => b.w - a.w); const a = cs[0], kin = a ? cs.slice(1).filter(b => alike(a, b)) : [], b = a && cs.slice(1).find(b => b.w >= 2.4 && !alike(a, b));
     if (a && a.w >= 2.4) {
       out.from = [a.from]; out.p = shape(a);
-      const alone = a.from === "trace" && a.s.repeat <= 0 && a.s.lines <= 0 && !a.both && !(b && alike(a, b)); if (a.from === "trace" && !T.sure) other();
-      if (b && b.w >= 2.4 && !alike(a, b)) { out.why = "conflict"; out.other = Object.assign(shape(b), { from: b.from }); return out; }
+      const alone = a.from === "trace" && a.s.repeat <= 0 && a.s.lines <= 0 && a.s.shake <= 0 && !a.both && !kin.length; if (a.from === "trace" && !T.sure) other();
+      if (b) { out.why = "conflict"; out.other = Object.assign(shape(b), { from: b.from }); return out; }
       if (alone && T.blind) { out.why = "blind"; return out; }                      // rows were enlarged for certain, but nothing above the start could have shown it
-      out.loose = alone && T.y0 - T.back.lo > 0.12 * h; out.state = "stretched"; if (a.s.repeat > 0 || a.both || (b && alike(a, b))) out.from.push(a.from === "trace" ? "repeat" : "trace"); if (a.s.lines > 0) out.from.push("lines");
+      out.loose = alone && T.y0 - T.back.lo > 0.12 * h; out.state = "stretched"; const say = n => { if (!out.from.includes(n)) out.from.push(n); }; if (a.both) say("trace"); for (const c of kin) say(c.from); if (a.s.repeat > 0) say("repeat"); if (a.s.shake > 0) say("shake"); if (a.s.lines > 0) say("lines");
       out.level = out.from.length > 1 || a.w >= 4 ? 3 : a.w >= 3 ? 2 : 1;
       // what the patterns alone cannot settle: a factor still growing where they end, and one mixed up with a tilted camera
       if (a.from === "repeat" && !a.both && !out.from.includes("trace")) { out.least = !!R.open; out.slant = R.slant > 0.045; if (out.least || out.slant) out.level = Math.min(out.level, 2); }
@@ -1601,12 +1952,12 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     if (a) { out.p = shape(a); out.from = [a.from]; out.why = a.no ? "objection" : "weak"; if (a.from === "trace") other(); if (a.no) out.against = [a.no]; }
     if (T && T.whole && T.whole.sure) out.whole = T.whole.k;
     // proof of the opposite: rows through which even patterns or straight lines run undisturbed
-    const rows = []; for (const [n, l] of [["repeat", R && R.limit], ["lines", L && L.limit]]) if (l) for (const q of l) rows.push({ y: q.y, by: n, ok: q.k <= 1.08 });
+    const rows = []; for (const [n, l] of [["shake", K && K.limit], ["repeat", R && R.limit], ["lines", L && L.limit]]) if (l) for (const q of l) rows.push({ y: q.y, by: n, k: q.k, ok: q.k <= (n === "shake" ? 1.15 : 1.08) });
     const good = rows.filter(q => q.ok).sort((p, q) => p.y - q.y);
     if (good.length) {
       // the longest unbroken run of such rows
       const run = []; let cur = []; for (const q of good) { if (cur.length && q.y - cur[cur.length - 1].y > 0.045 * h) { run.push(cur); cur = []; } cur.push(q); } run.push(cur); run.sort((p, q) => q[q.length - 1].y - q[0].y - p[p.length - 1].y + p[0].y);
-      const c = run[0]; out.clearFrom = Math.round(c[0].y); out.clearTo = Math.round(c[c.length - 1].y); out.clearBy = Array.from(new Set(c.map(q => q.by))); out.cleared = Math.max(0, Math.min(out.clearTo, 0.7 * h) - Math.max(out.clearFrom, 0.3 * h)) / (0.4 * h);
+      const c = run[0]; out.clearFrom = Math.round(c[0].y); out.clearTo = Math.round(c[c.length - 1].y); out.clearBy = Array.from(new Set(c.map(q => q.by))); out.upTo = Math.max(1.08, ...c.map(q => q.k)); out.cleared = Math.max(0, Math.min(out.clearTo, 0.7 * h) - Math.max(out.clearFrom, 0.3 * h)) / (0.4 * h);
       if (!a && out.cleared > 0.93) { out.state = "clean"; out.level = out.clearBy.length > 1 ? 3 : 2; }
     }
     return out;
@@ -1623,15 +1974,21 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
    sends the picture as grey rows at its own resolution; answers go back ruler by ruler. */
 (function (self) {
   "use strict";
-  const AF = self.AF; let G = null, W = 0, H = 0, job = 0, all = null;
+  const AF = self.AF; let G = null, W = 0, H = 0, job = 0, all = null, film = null, small = null, seen = 0;
   const plain = o => JSON.parse(JSON.stringify(o, (k, v) => k && k[0] === "_" ? undefined : ArrayBuffer.isView(v) ? Array.from(v) : v));
   const send = o => self.postMessage(Object.assign({ job }, o));
 
   const act = {
-    open(m) { W = m.w; H = m.h; G = new Uint8Array(W * H); all = null; },
+    open(m) { W = m.w; H = m.h; G = new Uint8Array(W * H); all = film = small = null; seen = 0; },
     rows(m) { G.set(new Uint8Array(m.g), m.y * W); },
+    /* One more frame of a film, twice: the whole of it small (sw x sh) for the shake, and, for some, at its own resolution for the
+       pixel trace (w: its width, which may be only the middle of the picture). t: its time in seconds. */
+    frame(m) {
+      if (!film) { film = AF.trace.film.begin(m.w, H); small = AF.shake.begin(m.sw, m.sh); } if (m.g) { AF.trace.film.add(film, new Uint8Array(m.g)); film.frames[film.frames.length - 1].t = m.t; } AF.shake.add(small, new Uint8Array(m.s), m.t); send({ step: "frame", n: ++seen });
+    },
     run(m) {
-      all = AF.detect.run(G, W, H, m.opt || {}, (step, now) => { const r = { verdict: now.verdict }; for (const n of ["trace", "lines", "repeat"]) if (now[n]) r[n] = now[n]; send({ step, all: plain(r) }); });
+      if (film) film.frames.sort((a, b) => a.t - b.t);
+      all = AF.detect.run(G, W, H, Object.assign({ film, small }, m.opt), (step, now) => { const r = { verdict: now.verdict }; for (const n of ["trace", "shake", "lines", "repeat"]) if (now[n]) r[n] = now[n]; send({ step, all: plain(r) }); });
       const F = all._lines; send({ step: "done", pieces: AF.lines.draw(F), against: all.verdict.p ? AF.lines.weigh(F, all.verdict.p).each.map(v => Math.round(v * 10) / 10) : null });
     },
     /* the person picked pieces of an edge that is straight in reality */
@@ -1658,30 +2015,58 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     pic: document.createElement("canvas"), ps: 1,                 // a smaller copy for the screen
     p: { y0: 0, y1: 0, k: 1, ramp: 0, kx: 1 }, by: "none",        // the stretch to undo, and where its numbers come from
     all: {}, steps: null, pieces: null, against: null, mine: [], seq: 0,
-    view: "both", sc: 1, tool: null, draft: null, picked: [], near: -1, drag: null, eye: null, mark: null, tween: 0, moving: null, rec: null
+    view: "both", sc: 1, tool: null, draft: null, picked: [], near: -1, drag: null, eye: null, mark: null, tween: 0, moving: null, rec: null,
+    watch: false, seen: 0                                         // a film is being read frame by frame, and how many it has been
   };
 
   /* ------------------------------------------------------------ the measuring worker */
-  const labor = { w: null, job: 0 };
+  const labor = { w: null, job: 0, due: 0 };
   function ask(m, move) { if (labor.w) labor.w.postMessage(Object.assign({ job: labor.job }, m), move || []); }
   function hire() {
-    if (labor.w) labor.w.terminate(); labor.job++;
+    if (labor.w) labor.w.terminate(); labor.job++; labor.due = 0;
     const url = URL.createObjectURL(new Blob([$("engine").textContent, "\n", $("labor").textContent], { type: "text/javascript" }));
     labor.w = new Worker(url); labor.w.onmessage = e => { if (e.data.job === labor.job) heard(e.data); }; labor.w.onerror = e => { e.preventDefault(); heard({ step: "error", message: e.message }); }; setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
+  const grey = d => { const g = new Uint8Array(d.length >> 2); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (77 * d[j] + 150 * d[j + 1] + 29 * d[j + 2] + 128) >> 8; return g; }, rest = ms => new Promise(r => setTimeout(r, ms || 0));
   /* Hand the picture over as grey rows, unscaled: any resize would wipe out the pixel trace. */
   async function measure() {
-    if (!S.W) return; hire(); settled(); const job = labor.job, c = document.createElement("canvas"), T = 384, o = S.crop || { x: 0, y: 0 };
-    S.all = {}; S.pieces = S.against = null; S.steps = S.kind === "video" ? ["lines", "repeat"] : ["trace", "lines", "repeat"]; if (S.by !== "hand") { S.by = "none"; S.p.k = S.p.kx = 1; S.p.ramp = 0; }
+    if (!S.W) return; if (S.rec) S.rec(); hire(); settled(); const job = labor.job, c = document.createElement("canvas"), T = 384, o = S.crop || { x: 0, y: 0 };
+    S.all = {}; S.pieces = S.against = null; S.steps = S.kind === "video" ? ["trace", "shake", "lines", "repeat"] : ["trace", "lines", "repeat"]; S.seen = 0; S.watch = S.kind === "video"; tools(); if (S.by !== "hand") { S.by = "none"; S.p.k = S.p.kx = 1; S.p.ramp = 0; }
     refresh(); c.width = S.W; c.height = Math.min(T, S.H); const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingEnabled = false; ask({ do: "open", w: S.W, h: S.H });
     for (let y = 0; y < S.H; y += T) {
       const h = Math.min(T, S.H - y); x.drawImage(S.full, o.x, o.y + y, S.W, h, 0, 0, S.W, h);
-      const d = x.getImageData(0, 0, S.W, h).data, g = new Uint8Array(S.W * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (77 * d[j] + 150 * d[j + 1] + 29 * d[j + 2] + 128) >> 8;
-      ask({ do: "rows", y, g: g.buffer }, [g.buffer]); await new Promise(r => setTimeout(r)); if (job !== labor.job) return;
+      const g = grey(x.getImageData(0, 0, S.W, h).data); ask({ do: "rows", y, g: g.buffer }, [g.buffer]); await rest(); if (job !== labor.job) return;
     }
+    if (S.kind === "video") { try { await watch(job); } catch (e) { S.watch = false; tools(); } if (job !== labor.job) return; }
     ask({ do: "run", opt: { video: S.kind === "video", quality: S.info ? S.info.quality : 0 } });
   }
+  /* One frame of a film has lost most of the pixel trace, but the filter leaves it at the same rows again and again; and how the
+     picture shakes can only be seen in many. Let the film run for some seconds and hand over what can be caught: the first frames
+     at their own resolution for the pixels, all of them small for the shake. Where it may not play by itself, step through it. */
+  async function watch(job) {
+    const o = S.crop || { x: 0, y: 0 }, W = Math.min(S.W, Math.max(480, Math.round(2.4e6 / S.H))), left = o.x + ((S.W - W) >> 1), c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true }), z = Math.min(1, 540 / Math.min(S.W, S.H)), sw = Math.round(S.W * z), sh = Math.round(S.H * z), d = document.createElement("canvas"), xs = d.getContext("2d", { willReadFrequently: true }), WANT = 90, LONG = 6.4, end = isFinite(film.duration) ? film.duration : 1e9, home = film.currentTime, from = clamp(home, 0, Math.max(0, end - LONG - 0.2)), had = new Set(); let n = 0, last = from;
+    c.width = W; c.height = S.H; d.width = sw; d.height = sh; xs.imageSmoothingQuality = z < 0.45 ? "medium" : "low"; S.watch = true; tools(); const mine = () => job === labor.job, late = performance.now() + 14000;
+    const seek = t => new Promise(r => { const done = () => { clearTimeout(id); film.removeEventListener("seeked", done); r(); }, id = setTimeout(done, 1500); film.addEventListener("seeked", done); film.currentTime = t; });
+    const grab = t => {
+      if (had.has(t)) return; had.add(t); last = Math.max(last, t); xs.drawImage(film, o.x, o.y, S.W, S.H, 0, 0, sw, sh); const s = grey(xs.getImageData(0, 0, sw, sh).data), m = { do: "frame", t, w: W, sw, sh, s: s.buffer }, move = [m.s]; labor.due++;
+      if (n < WANT) { n++; x.drawImage(film, left, o.y, W, S.H, 0, 0, W, S.H); m.g = grey(x.getImageData(0, 0, W, S.H).data).buffer; move.push(m.g); } ask(m, move);
+    };
+    try {
+      if (Math.abs(from - home) > 0.02) await seek(from);
+      const done = () => !mine() || (n >= WANT && last - from > LONG) || document.hidden || performance.now() > late; // a short film runs up to three times: a slow computer misses frames, and other ones each time
+      for (let turn = 0; turn < 3 && (!turn || n < 0.7 * WANT) && !done() && film.requestVideoFrameCallback; turn++) {
+        if (turn) await seek(from); if (!mine() || !await film.play().then(() => true, () => false)) break;
+        await new Promise(r => { const stop = () => done() || film.ended || film.paused, id = setInterval(() => { if (stop()) { clearInterval(id); r(); } }, 120), next = (now, m) => { if (stop()) return; if (labor.due < 3) grab(m.mediaTime); film.requestVideoFrameCallback(next); }; film.requestVideoFrameCallback(next); });
+      }
+      if (!mine()) return; film.pause();
+      if (n < 24) for (let t = film.currentTime; n < 48 && t < end && performance.now() < late + 6000; t += 1 / 30) { await seek(t); if (!mine()) return; grab(t); while (labor.due > 2 && mine()) await rest(4); }
+      if (mine()) await seek(home);
+    } catch (e) { /* then there is only the frame that stands still */ } finally { if (mine()) { S.watch = false; tools(); } }
+  }
+  /* no playing or seeking by hand while the film is being read or recorded */
+  function tools() { for (const id of ["playBtn", "seek", "againBtn"]) $(id).disabled = S.watch || !!S.rec; $("saveVid").disabled = S.watch; if (S.kind === "video") bar(); }
   function heard(m) {
+    if (m.step === "frame") { labor.due--; S.seen = m.n; if (S.steps && m.n % 10 === 1) $("sub").textContent = verdict().t; return; }
     if (m.step === "error") { if (S.steps) { S.steps = null; hint("量的时候出错了：" + (m.message || "不明原因") + "。可以手动调，或者换一张图。", true); refresh(); } return; }
     if (m.step === "line") return lineDone(m);
     if (m.step === "done") { S.pieces = m.pieces; S.against = m.against; S.steps = null; settle(); return; }
@@ -1775,30 +2160,31 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   /* how the factor runs down the picture: at once, fading in, growing to the very bottom, or up and down again */
   const course = p => !(p.ramp > 0) ? "cut" : p.curve && p.curve[p.curve.length - 1][1] < 1 + 0.75 * (p.k - 1) ? "hump" : p.y0 + p.ramp > 0.97 * S.H ? "grow" : "fade";
   const where = p => "从" + row(p.y0) + { cut: "开始。", fade: "开始，到" + row(p.y0 + p.ramp) + "拉满。", grow: "开始，越往下拉得越长。", hump: "开始，" + row(p.y0 + p.ramp) + "附近拉得最长，再往下又慢慢恢复。" }[course(p)];
-  const pct = k => Math.round(Math.abs(k - 1) * 100), row = y => "第 " + Math.round(y) + " 行", WHO = { trace: "像素暗纹", repeat: "重复花纹", lines: "直线" };
+  const pct = k => Math.round(Math.abs(k - 1) * 100), row = y => "第 " + Math.round(y) + " 行", WHO = { trace: "像素暗纹", shake: "镜头晃动", repeat: "重复花纹", lines: "直线" };
   function verdict() {
     const v = S.all.verdict, p = S.p, m = S.mine.find(e => e.id === S.by), busy = !!S.steps; let h, t; const acts = [];
     const grown = p.k > 1.004 ? (course(p) === "hump" ? "中间一段被拉长，最多约 " + pct(p.k) + "%" : p.ramp > 0 ? "下半截逐渐拉长，最多约 " + pct(p.k) + "%" : "下半截被拉长了约 " + pct(p.k) + "%") : p.k < 0.996 ? "下半截被压短了约 " + pct(p.k) + "%" : "", side = Math.abs(p.kx - 1) < 0.012 ? "" : p.kx < 1 ? "整张还被横向压窄了约 " + pct(p.kx) + "%。" : "整张还被横向拉宽了约 " + pct(p.kx) + "%。";
     if (S.kind === "none") return { h: "先打开一张图", t: "可以直接把文件拖进来，也可以粘贴。文件只在你的浏览器里处理，不上传。", acts, busy: false };
     if (S.by === "hand") { h = grown || "现在没有拉伸"; t = (grown ? "这是你手动调的数，不是量出来的。" : "倍数是 1.00，左右两张一样。") + side; if (v && v.state === "stretched") acts.push(["回到自动量的数", () => use(v.p, "auto")]); }
     else if (m) { h = m.across ? (p.kx < 1 ? "整张被横向压窄了约 " : "整张被横向拉宽了约 ") + pct(p.kx) + "%" : grown || "没有拉长"; t = (m.across ? "" : where(p)) + "按你自己量的" + m.name + "算的" + (m.err ? "，误差约 ±" + fx(Math.max(0.01, m.err)) : "") + "。" + (m.across ? "" : side); }
-    else if (!v && busy) { h = "正在量"; t = "先看像素里有没有放大过的痕迹，再找花纹和直线。"; }
+    else if (!v && busy) { h = "正在量"; t = S.seen ? "正在一帧一帧地看，看了 " + S.seen + " 帧。" : "先看像素里有没有放大过的痕迹，再找花纹和直线。"; }
     else if (v && v.state === "stretched") {
       const both = v.from.length > 1; h = v.rival ? "下半截被拉长过，倍数拿不准" : v.least && p.k > 1 ? "下半截至少被拉长了约 " + pct(p.k) + "%" : grown || "下半截被拉长过"; t = (v.least && p.ramp > 0 ? "从" + row(p.y0) + "开始，越往下越长。" : where(p)) + side;
       if (v.rival) { t += "读出来是 ×" + fx(v.p.k) + "，也可能是 ×" + fx(v.rival) + "。看看哪个还原后更自然，或者自己量一处核对。"; acts.push(["用 ×" + fx(v.p.k), () => use(v.p, "auto")], ["用 ×" + fx(v.rival), () => use(v.rivalP || AF.withK(v.p, v.rival), "auto")]); }
-      else t += both ? v.from.map(n => WHO[n]).join("、") + ["", "", "两", "三"][v.from.length] + "把尺子对得上，把握比较大。" : v.level > 2 ? WHO[v.from[0]] + "读得很清楚。" : "这是" + WHO[v.from[0]] + "一把尺子的读数，最好再拿别的核对一下。"; if (v.vague) t += "拉了多少比较清楚，从哪开始、怎么过渡拿不太准。"; if (v.loose) t += "起点那一带比较光滑，真正开始的位置可能还要靠上。"; if (v.least) t += "等距的东西只到" + row(S.all.repeat.low) + "，再往下看不到，那里可能拉得更多。"; else if (v.slant) t += "镜头是仰着或俯着拍的，倍数可能差一成左右。";
-    } else if (busy) { h = "正在量"; t = S.all.trace && !S.all.trace.found ? "像素里没找到痕迹，再看花纹和直线。" : "再看花纹和直线。"; }
-    else if (v && v.state === "clean") { h = "中间没有拉长过"; t = v.clearBy.map(n => WHO[n]).join("和") + "从" + row(v.clearFrom) + "到" + row(v.clearTo) + "一直没变。这一段里要是有哪一行开始拉长，超过 ×1.08 就藏不住。整张一起拉高的话看不出来。"; }
+      else t += both ? v.from.map(n => WHO[n]).join("、") + ["", "", "两", "三", "四"][v.from.length] + "把尺子对得上，把握比较大。" : v.level > 2 ? WHO[v.from[0]] + "读得很清楚。" : "这是" + WHO[v.from[0]] + "一把尺子的读数，最好再拿别的核对一下。"; if (v.vague) t += "拉了多少比较清楚，从哪开始、怎么过渡拿不太准。"; if (v.loose) t += "起点那一带比较光滑，真正开始的位置可能还要靠上。"; if (v.least) t += "等距的东西只到" + row(S.all.repeat.low) + "，再往下看不到，那里可能拉得更多。"; else if (v.slant) t += "镜头是仰着或俯着拍的，倍数可能差一成左右。";
+    } else if (busy) { h = "正在量"; t = (S.all.trace && !S.all.trace.found ? "像素里没找到痕迹，" : "") + (S.steps.includes("shake") ? "再看画面怎么跟着镜头晃。" : "再看花纹和直线。"); }
+    else if (v && v.state === "clean") { const s = v.clearBy.includes("shake"), rows = "从" + row(v.clearFrom) + "到" + row(v.clearTo); h = s ? "背景没有拉长过" : "中间没有拉长过"; t = (s ? "背景" + rows + "都是整片一起晃的。" : v.clearBy.map(n => WHO[n]).join("和") + rows + "一直没变。") + "这一段里要是有哪一行开始拉长，超过 ×" + fx(v.upTo) + " 就藏不住。整张一起拉高" + (s ? "，或者滤镜只改人、不动背景，这里" : "的话") + "看不出来。"; }
     else if (v && v.why === "conflict") { h = "两把尺子对不上"; t = WHO[v.from[0]] + "读出 ×" + fx(v.p.k) + "，" + WHO[v.other.from] + "读出 ×" + fx(v.other.k) + "。可能是画面拼接过、拉过不止一次，或者有一把看错了。"; acts.push(["先按 ×" + fx(v.p.k), () => use(v.p, "auto")], ["先按 ×" + fx(v.other.k), () => use(v.other, "auto")]); }
     else if (v && v.why === "blind") { h = "画面被拉长过，看不出从哪开始"; t = row(v.p.y0) + "往下有放大 ×" + fx(v.p.k) + (v.rival ? "（也可能是 ×" + fx(v.rival) + "）" : "") + " 的痕迹。再往上太光滑，就算拉过也留不下痕迹。可能只拉了下半截，也可能整张都拉高了。"; acts.push(["按只拉了下半截还原", () => use(v.p, "auto")], ["按整张拉高还原", () => use({ y0: 1, y1: S.H, k: v.p.k, ramp: 0, kx: 1 }, "auto")]); }
     else if (v && v.whole) { h = "整张图被拉高过"; t = "从上到下都有放大的痕迹，不是只拉下半截。读数大约 ×" + fx(v.whole) + "，不太稳，最好框一个圆的或方的东西核对。改过画面比例，或者相机、软件自己处理过，也会这样。"; acts.push(["按整张拉高还原", () => use({ y0: 1, y1: S.H, k: v.whole, ramp: 0, kx: 1 }, "auto")]); }
-    else if (v && v.p) { h = "有点像拉过，但证据不够"; t = "只有一点痕迹，读出来是 ×" + fx(v.p.k) + (v.rival ? " 或 ×" + fx(v.rival) : "") + (v.why === "objection" ? "，可是按这个还原会把画面里的直线弄弯" : "") + "。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
+    else if (v && v.p && v.why === "weak" && v.from[0] === "shake") { h = "有点像拉过，但证据不够"; t = "画面跟着镜头晃的时候，" + row(v.p.y0) + "往下晃得更厉害，像是拉长了 ×" + fx(v.p.k) + "。可是画面里有远有近，镜头又在走动，近处本来也会这样。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
+    else if (v && v.p) { h = "有点像拉过，但证据不够"; t = "只有一点痕迹，读出来是 ×" + fx(v.p.k) + (v.rival ? " 或 ×" + fx(v.rival) : "") + (v.why === "objection" ? { lines: "，可是按这个还原会把画面里的直线弄弯", repeat: "，可是按这个还原，等距的东西反而不等距了", shake: "，可是按这个还原，画面跟着镜头晃的样子反而不对了" }[v.against[0]] : "") + "。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
     else { h = "看不出来"; t = "这不等于没拉过。" + advice(); }
     return { h, t, acts, busy: busy && !(v && v.state === "stretched") };
   }
   const WIDTHS = [540, 640, 720, 750, 828, 1080, 1125, 1170, 1179, 1242, 1284, 1290, 1280, 1440];
   function advice() {
-    const i = S.info, clue = S.kind === "video" ? "视频压得太狠，像素里的痕迹留不下来。" : i && i.quality && i.quality < 72 ? "这个文件压得太狠（保存质量约 " + i.quality + "），像素里的痕迹留不下来，能找到更早的文件最好。" : WIDTHS.includes(S.W) ? "图宽正好 " + S.W + "，多半被平台缩小过，像素里的痕迹缩一次就没了，能找到原图最好。" : "";
+    const i = S.info, K = S.all.shake, clue = S.kind === "video" ? "从平台下载的视频多半压得太狠，像素里的痕迹留不下来。" + (K && K.why === "still" ? "镜头又没动，靠晃动也量不了。" : "靠晃动量的话，要手持拍的、背景大多不动的一段，可以换个位置再量一次。") : i && i.quality && i.quality < 72 ? "这个文件压得太狠（保存质量约 " + i.quality + "），像素里的痕迹留不下来，能找到更早的文件最好。" : WIDTHS.includes(S.W) ? "图宽正好 " + S.W + "，多半被平台缩小过，像素里的痕迹缩一次就没了，能找到原图最好。" : "";
     return clue + "画面里要是有本来是直的、方的、圆的或者等距的东西，用图下面的按钮自己量一处。";
   }
   /* one block per ruler: { id, name, read, tone, text, svg, use, show, more } */
@@ -1806,14 +2192,23 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     const A = S.all, T = A.trace, R = A.repeat, L = A.lines, v = A.verdict || {}, wait = n => S.steps && S.steps.includes(n), out = [], cur = S.by === "auto" ? v.from || [] : [];
     const put = o => out.push(Object.assign({ read: "没量到", tone: "none" }, o));
     if (S.kind === "none") return out;
-    if (S.kind === "video") put({ id: "trace", name: "像素暗纹", read: "不适用", text: "视频每一帧都压得很狠，这种痕迹留不下来。" });
-    else if (!T) put({ id: "trace", name: "像素暗纹", read: wait("trace") ? "正在量" : "–", text: "放大过的像素里会留下均匀的节拍。" });
+    const many = S.kind === "video" && T && T.frames ? "单看一帧看不清，所以把 " + T.frames + " 帧加起来看。" : "";
+    if (!T) put({ id: "trace", name: "像素暗纹", read: wait("trace") ? "正在量" : "–", text: S.kind === "video" ? "放大过的像素里会留下均匀的节拍。一帧里很淡，几十帧加起来就看得见。" : "放大过的像素里会留下均匀的节拍。" });
     else if (T.found) {
       const ok = T.clear, two = !T.sure && T.ranked && T.ranked[1] && Math.abs(T.ranked[1].s / T.k - 1) > 0.015, weak = ok ? "" : T.crushed ? "不过这个文件压得太狠，压缩自己也会造出类似的节拍，所以不作数。" : "不过它很弱，单凭这个不作数。";
       put({ id: "trace", name: "像素暗纹", read: "×" + fx(T.k) + (two ? " 或 ×" + fx(T.ranked[1].s) : ""), tone: ok ? "" : "none", on: cur.includes("trace"), svg: T.ramp > 0 ? graph(T) : beat(T), p: { y0: T.y0, y1: T.y1, k: T.k, ramp: T.ramp, curve: T.curve },
-        text: T.ramp > 0 ? "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按节拍重复，节拍的快慢就是倍数。" + (course(T) === "fade" ? "从" + row(T.y0) + "到" + row(T.y0 + T.ramp) + "，这个节拍一路在变，再往下就稳住了" : row(T.y0) + "往下，这个节拍一路在变") + "。跟着它一行一行往下读，就知道每一行拉长了多少" + (two ? "。不过有两种读法都说得通。" : "。") + weak : "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按固定节拍重复。" + row(T.y0) + (T.blind ? "往下有这种节拍，再往上太光滑，有没有都看不出来。" : "往下有这种节拍，往上没有。") + "节拍的快慢就是倍数" + (two ? "，这张图里有两种解释都说得通。" : "。") + weak });
-    } else if (T.whole && T.whole.sure) put({ id: "trace", name: "像素暗纹", read: "整张约 ×" + fx(T.whole.k), tone: "", text: "从第一行到最后一行都有同样的节拍，说明整张图在竖直方向放大过，不是只拉下半截。" });
-    else put({ id: "trace", name: "像素暗纹", text: (T.tooSmall ? "图太小了，数不出节拍。" : "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又缩小过、压得很狠、加过颗粒也会这样。") + (T.uniform && T.uniform.length ? "倒是看得出整张图等比例缩放过，这很常见，不算拉腿。" : "") });
+        text: many + (T.ramp > 0 ? "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按节拍重复，节拍的快慢就是倍数。" + (course(T) === "fade" ? "从" + row(T.y0) + "到" + row(T.y0 + T.ramp) + "，这个节拍一路在变，再往下就稳住了" : row(T.y0) + "往下，这个节拍一路在变") + "。跟着它一行一行往下读，就知道每一行拉长了多少" + (two ? "。不过有两种读法都说得通。" : "。") + weak : "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按固定节拍重复。" + row(T.y0) + (T.blind ? "往下有这种节拍，再往上太光滑，有没有都看不出来。" : "往下有这种节拍，往上没有。") + "节拍的快慢就是倍数" + (two ? "，这里有两种解释都说得通。" : "。") + weak) });
+    } else if (T.whole && T.whole.sure) put({ id: "trace", name: "像素暗纹", read: "整张约 ×" + fx(T.whole.k), tone: "", text: many + "从第一行到最后一行都有同样的节拍，说明整个画面在竖直方向放大过，不是只拉下半截。" });
+    else put({ id: "trace", name: "像素暗纹", text: many + (T.few ? "没能连着看到几帧，这把尺子用不上。换个位置再量一次试试。" : T.tooSmall ? "画面太小了，数不出节拍。" : S.kind === "video" ? "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又被平台缩小过、压得很狠也会这样。滤镜要是一直跟着人动，也容易看漏。" : "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又缩小过、压得很狠、加过颗粒也会这样。") + (T.uniform && T.uniform.length ? "倒是看得出整个画面等比例缩放过，这很常见，不算拉腿。" : "") });
+    if (S.kind === "video") {
+      const K = A.shake, lim = K && [1.08, 1.15, 1.3].find(k => clear(K.limit, k)), c = lim && clear(K.limit, lim), seen = K && K.tracks ? "跟着 " + K.tracks.toLocaleString("en") + " 个点看了 " + K.pairs + " 对画面，" : "";
+      if (!K) put({ id: "shake", name: "镜头晃动", read: wait("shake") ? "正在量" : "–", text: "手拿着拍，画面总在轻轻晃。被拉长的那一截，上下晃得也会更厉害。" });
+      else if (K.found) put({ id: "shake", name: "镜头晃动", read: "×" + fx(K.k), on: cur.includes("shake"), svg: sway(K, K), p: { y0: K.y0, y1: K.y1, k: K.k, ramp: K.ramp },
+        text: "手拿着拍，整个画面会一起轻轻晃。拉长过的那一截，上下晃的幅度也跟着变大，左右不变，光靠镜头动是晃不出这个样子的。" + seen + (K.ramp > 0 ? "从" + row(K.y0) + "起，越往下晃得越厉害，最多是本来的 " + fx(K.k) + " 倍。" : row(K.y0) + "往下，上下晃的幅度是本来的 " + fx(K.k) + " 倍。") + "视频压得再狠，这个也还在。" + (K.sure ? "" : "不过画面里有远有近，把握小一些。") });
+      else if (c) put({ id: "shake", name: "镜头晃动", read: lim < 1.2 ? "没变过" : "没大变化", tone: lim < 1.2 ? "good" : "none", svg: sway(K, null), text: seen + "从" + row(c[0]) + "到" + row(c[1]) + "，画面跟着镜头晃的幅度都对得上，这一段里没有哪一行开始拉长（超过 ×" + fx(lim) + " 会看出来）。" + (lim < 1.2 ? "" : "晃得比较轻，拉得少就看不出来。") });
+      else if (K.hint) put({ id: "shake", name: "镜头晃动", read: "像是 ×" + fx(K.k), svg: sway(K, K), text: seen + row(K.y0) + "往下，上下晃得更厉害，大约是本来的 " + fx(K.k) + " 倍。可是画面里有远有近，镜头又在走动，近处本来就会这样，分不清是不是拉过，所以不作数。" });
+      else put({ id: "shake", name: "镜头晃动", text: { none: "能跟住的点太少，画面太糊、太空，或者晃得太快。", still: "镜头几乎没动，像是架着拍的。没有晃动，这把尺子就用不上。", busy: "画面里在动的东西太多，分不清是镜头在晃还是东西在动。", depth: "下半截是晃得更厉害，可是画面里有远有近，镜头又在走动，近处本来就会这样，分不清是不是拉过。" }[K.why] || seen + "没看出哪一截上下晃得特别厉害。拉得很少，或者晃得太轻，也会这样。" });
+    }
     if (!R) put({ id: "repeat", name: "重复花纹", read: wait("repeat") ? "正在量" : "–", text: "砖缝、瓷砖、百叶、台阶，本来应该一样宽。" });
     else if (R.found) put({ id: "repeat", name: "重复花纹", read: "×" + fx(R.k), tone: R.sure ? "" : "none", on: cur.includes("repeat"), svg: spacing(R), show: true, p: { y0: R.y0, y1: S.H, k: R.k, ramp: R.ramp },
       text: "画面里有等距的东西。" + (R.ramp > 0 ? "从" + row(R.y0) + "起，间距越往下越大。" : row(R.y0) + "往下，间距突然变大。") + "看了 " + (R.wins + R.loses + Math.max(0, 0)) + " 条竖带，" + R.wins + " 条都这么说。镜头仰俯也会让间距变化，这部分已经扣掉。" + (R.sure ? "" : "不过换一种镜头角度也勉强说得通，把握不大。") });
@@ -1830,7 +2225,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     return out;
   }
   /* longest run of rows where nothing can start, if it says anything about the middle of the picture */
-  function clear(l) { if (!l || !l.length) return null; let best = null, a = null, z = null; for (const q of l.concat([{ k: 9, y: 9e9 }])) { if (q.k <= 1.08) { if (a == null) a = q.y; z = q.y; } else { if (a != null && (!best || z - a > best[1] - best[0])) best = [a, z]; a = null; } } return best && Math.min(best[1], 0.75 * S.H) - Math.max(best[0], 0.25 * S.H) > 0.12 * S.H ? best : null; }
+  function clear(l, top) { if (!l || !l.length) return null; let best = null, a = null, z = null; for (const q of l.concat([{ k: 9, y: 9e9 }])) { if (q.k <= (top || 1.08)) { if (a == null) a = q.y; z = q.y; } else { if (a != null && (!best || z - a > best[1] - best[0])) best = [a, z]; a = null; } } return best && Math.min(best[1], 0.75 * S.H) - Math.max(best[0], 0.25 * S.H) > 0.12 * S.H ? best : null; }
   /* small pictures made of the measured numbers themselves; drawn narrower on a phone, so that their words stay readable */
   const wide = () => $("rulers").clientWidth < 480 ? 350 : 640;
   function graph(T) {
@@ -1840,6 +2235,11 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   function beat(T) {
     if (!T.below) return ""; const W = wide(), H = 58, top = Math.max(60, ...T.below) * 1.05, path = (a, y) => a.map((v, i) => (i ? "L" : "M") + (96 + i * (W - 104) / 160).toFixed(1) + " " + (y - Math.min(1, Math.sqrt(v / top)) * (H - 14)).toFixed(1)).join(""), X = 96 + T.line * 320 * (W - 104) / 160, strip = (a, y, t, c) => '<path d="' + path(a, y) + '" fill="none" stroke="' + c + '" stroke-width="2"/><text x="0" y="' + (y - 4) + '">' + t + "</text>";
     return '<svg viewBox="0 0 ' + W + " " + (T.above ? 146 : 84) + '" role="img" aria-label="节拍强弱图：起点以下有一根尖峰，起点以上没有">' + (T.above ? strip(T.above, 58, "起点以上", "var(--soft)") : "") + strip(T.below, T.above ? 122 : 62, "起点以下", "var(--pencil)") + (T.sure ? '<text x="' + clamp(X, 170, W - 80).toFixed(0) + '" y="' + (T.above ? 142 : 82) + '" text-anchor="middle">尖峰的位置就是倍数</text>' : "") + "</svg>";
+  }
+  /* how far the points of every band of rows really moved up and down, against what the camera's movement asks for */
+  function sway(K, p) {
+    const q = (K.shape || []).filter(v => v[1] > 0.4 && v[1] < 2.4); if (q.length < 6) return ""; const W = wide(), H = 120, hi = Math.max(1.3, ...q.map(v => v[1])) * 1.03, lo = Math.min(0.85, ...q.map(v => v[1])), X = y => 46 + y / S.H * (W - 54), Y = s => H - 26 - (s - lo) / (hi - lo) * (H - 40), d = []; for (let y = 0; y <= S.H; y += S.H / 160) d.push((d.length ? "L" : "M") + X(y).toFixed(1) + " " + Y(p ? AF.scaleAt(Math.min(y, S.H - 1), p) : 1).toFixed(1));
+    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="从画面顶到底，上下晃动的幅度是本来的几倍"><path d="M46 ' + Y(1).toFixed(1) + "H" + (W - 8) + '" stroke="var(--line)" stroke-width="1.5"/><path d="' + d.join("") + '" fill="none" stroke="var(--pencil)" stroke-width="1.6"/>' + q.map(v => '<circle cx="' + X(v[0]).toFixed(1) + '" cy="' + Y(v[1]).toFixed(1) + '" r="3" fill="var(--pencil)"/>').join("") + '<text x="0" y="' + (Y(1) + 4).toFixed(0) + '">×1</text>' + (p ? '<text x="0" y="' + (Y(p.k) + 4).toFixed(0) + '">×' + fx(p.k) + "</text>" : "") + '<text x="46" y="' + (H - 4) + '">画面顶</text><text x="' + (W - 8) + '" y="' + (H - 4) + '" text-anchor="end">画面底</text></svg>';
   }
   function spacing(R) {
     if (!R.show || !R.show.length) return ""; const W = wide(), H = 120, pts = []; for (const c of R.show) for (let i = 1; i < c.ys.length; i++) pts.push([(c.ys[i] + c.ys[i - 1]) / 2, c.ys[i] - c.ys[i - 1], c]); const base = new Map(); for (const c of R.show) { const a = pts.filter(q => q[2] === c && q[0] < R.y0).map(q => q[1]).sort((p, q) => p - q); if (a.length > 1) base.set(c, a[a.length >> 1]); }
@@ -1932,7 +2332,7 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
   function trim(b) { const o = S.crop || { x: 0, y: 0 }, c = { x: Math.round(o.x + b.x), y: Math.round(o.y + b.y), w: Math.round(b.w), h: Math.round(b.h) }; if (c.w < 120 || c.h < 160) return hint("这块太小了，量不出来。", true); S.crop = c; start(); hint("只留下了这一块。"); }
   function take(full, w, h, o) { S.full = full; S.FW = w; S.FH = h; S.crop = null; S.demo = false; Object.assign(S, o); start(); if (scrollY > 200) scrollTo({ top: 0, behavior: still.matches ? "auto" : "smooth" }); }
   const oops = t => { $("oops").textContent = t || ""; $("oops").hidden = !t; };
-  const stop = () => { film.pause(); if (film.src) { URL.revokeObjectURL(film.src); film.removeAttribute("src"); film.load(); } };
+  const stop = () => { if (S.rec) S.rec(); film.pause(); if (film.src) { URL.revokeObjectURL(film.src); film.removeAttribute("src"); film.load(); } };
   async function open(f) {
     if (!f) return; oops(""); const name = (f.name || "画面").replace(/\.[^.]+$/, "");
     if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name || "")) {
@@ -1948,8 +2348,8 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
 
   /* ------------------------------------------------------------ video */
   const clock = t => { t = Math.max(0, t || 0); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); };
-  function bar() { const d = film.duration || 0; if (document.activeElement !== $("seek") || !film.paused) $("seek").value = d ? film.currentTime / d * 1000 : 0; $("timeTxt").textContent = clock(film.currentTime) + " / " + clock(d); $("playBtn").textContent = film.paused ? "播放" : "暂停"; }
-  film.addEventListener("seeked", () => { if (S.kind === "video") { shrink(); paint(); bar(); } }); for (const n of ["play", "pause", "loadeddata", "durationchange"]) film.addEventListener(n, bar); (function loop() { if (S.kind === "video" && !film.paused && !film.ended) { shrink(); paint(); bar(); } requestAnimationFrame(loop); })();
+  function bar() { const d = film.duration || 0; if (document.activeElement !== $("seek") || !film.paused) $("seek").value = d ? film.currentTime / d * 1000 : 0; $("timeTxt").textContent = clock(film.currentTime) + " / " + clock(d); $("playBtn").textContent = film.paused || S.watch ? "播放" : "暂停"; }
+  film.addEventListener("seeked", () => { if (S.kind === "video" && !S.watch) { shrink(); paint(); bar(); } }); for (const n of ["play", "pause", "loadeddata", "durationchange"]) film.addEventListener(n, bar); let shown = 0; (function loop(t) { if (S.kind === "video" && !S.watch && !film.paused && !film.ended && !(S.rec && t - shown < 200)) { shown = t; shrink(); paint(); bar(); } requestAnimationFrame(loop); })(0); // while recording, the screen can wait
   $("playBtn").onclick = () => { if (S.rec) return; if (film.paused) film.play().catch(() => {}); else film.pause(); }; $("seek").oninput = e => { if (!S.rec && film.duration) film.currentTime = e.target.value / 1000 * film.duration; }; $("againBtn").onclick = () => { film.pause(); shrink(); measure(); };
 
   /* ------------------------------------------------------------ saving */
@@ -1971,11 +2371,22 @@ footer { padding: 18px max(16px, calc((100vw - 1240px) / 2)) 30px; background: v
     x.save(); x.translate(L, head + 40); x.imageSmoothingQuality = "high"; x.drawImage(S.pic, 0, 0, w1, H); x.translate(w1, 0); x.save(); x.scale(z, z); tape(x, tw / z, sc / z, "both", true); x.restore(); x.translate(tw, 0); restore(x, S.pic, { x: 0, y: 0, w: S.pic.width, h: S.pic.height }, scaled(S.p, S.ps), H / S.pic.height); x.restore();
     x.fillStyle = "#f3e6e8"; x.font = "500 26px " + F; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillText("用还原尺估计的，不是原片。", pad, c.height - 34); told(await save(await file(c, "image/jpeg", 0.92), label() + "-对比.jpg"));
   };
+  /* The film is played once, and every frame drawn again, restored, on a canvas of its own at the film's own size: the ones on
+     the screen are smaller. A computer that cannot keep up begins again one size down. */
   $("saveVid").onclick = () => {
-    const a = $("after"), say = t => { $("saveMsg").textContent = t; }; if (S.rec) return S.rec(); if (S.kind !== "video") return; if (!a.captureStream || !window.MediaRecorder) return say("这个浏览器录不了画面。桌面版 Chrome 或 Edge 可以。"); const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(m => MediaRecorder.isTypeSupported(m)); if (!mime) return say("这个浏览器没有能用的录制格式。");
-    if (S.view === "before") look("both"); const st = a.captureStream(30); try { const cs = film.captureStream || film.mozCaptureStream; if (cs) cs.call(film).getAudioTracks().forEach(t => st.addTrack(t)); } catch (e) { /* no sound then */ } let rec; const got = []; try { rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 8e6 }); } catch (e) { return say("录制没能开始：" + e.message); }
-    const end = () => { film.removeEventListener("ended", end); film.pause(); if (rec.state !== "inactive") rec.stop(); }; rec.ondataavailable = e => { if (e.data && e.data.size) got.push(e.data); }; rec.onstop = async () => { S.rec = null; $("saveVid").textContent = "录还原后的视频"; film.muted = true; told(got.length ? await save(new Blob(got, { type: mime.split(";")[0] }), label() + (/mp4/.test(mime) ? ".mp4" : ".webm")) : "none"); };
-    S.rec = end; $("saveVid").textContent = "停下并保存"; say("正在录，视频多长就录多久。录的时候别切走。"); film.addEventListener("ended", end); film.pause(); film.muted = false; const go = () => { film.removeEventListener("seeked", go); rec.start(250); film.play().catch(() => { film.muted = true; film.play(); }); }; if (film.currentTime < 0.05) go(); else { film.addEventListener("seeked", go); film.currentTime = 0; }
+    const say = t => { $("saveMsg").textContent = t; }; if (S.rec) return S.rec(); if (S.kind !== "video" || S.watch) return; if (!$("after").captureStream || !window.MediaRecorder) return say("这个浏览器录不了画面。桌面版 Chrome 或 Edge 可以。");
+    const mime = ["video/mp4;codecs=avc1.640033,mp4a.40.2", "video/mp4;codecs=avc1.640033,opus", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(m => MediaRecorder.isTypeSupported(m)); if (!mime) return say("这个浏览器没有能用的录制格式。");
+    const p = S.p, o = S.crop || { x: 0, y: 0 }, W = S.W, H = S.H, w = W / p.kx, h = AF.unmapY(H, p), raw = document.createElement("canvas"), xr = raw.getContext("2d"), even = v => 2 * Math.floor(v / 2); raw.width = W; raw.height = H; let sound = []; try { const f = film.captureStream || film.mozCaptureStream; if (f) sound = f.call(film).getAudioTracks(); } catch (e) { /* no sound then */ }
+    const roll = s => {
+      const c = document.createElement("canvas"), x = c.getContext("2d", { alpha: false }), got = []; let rec, on = true, drawn = 0, first = null; c.width = even(w * s); c.height = even(h * s); // H.264 wants even sizes
+      const st = c.captureStream(0), tr = st.getVideoTracks()[0], draw = () => { xr.drawImage(film, o.x, o.y, W, H, 0, 0, W, H); restore(x, raw, { x: 0, y: 0, w: W, h: H }, p, s); (tr.requestFrame ? tr : st).requestFrame(); }; for (const t of sound) st.addTrack(t);
+      try { rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: Math.round(clamp(c.width * c.height * 6, 4e6, 16e6)) }); } catch (e) { S.rec = null; tools(); return say("录制没能开始：" + e.message); }
+      const off = then => { if (!on) return; on = false; film.removeEventListener("ended", end); film.pause(); rec.onstop = then; if (rec.state !== "inactive") rec.stop(); else then(); }, end = () => off(async () => { S.rec = null; $("saveVid").textContent = "录还原后的视频"; film.muted = true; tools(); told(got.length ? await save(new Blob(got, { type: mime.split(";")[0] }), label() + (/mp4/.test(mime) ? ".mp4" : ".webm")) : "none"); });
+      const next = (now, m) => { if (!on) return; if (m) { drawn++; if (!first) first = m; else if (s > 0.5 && m.mediaTime - first.mediaTime > 1.2 && m.mediaTime - first.mediaTime < 2.4 && drawn < 0.7 * (m.presentedFrames - first.presentedFrames + 1)) return off(() => roll(s * 0.7)); } draw(); if (film.requestVideoFrameCallback) film.requestVideoFrameCallback(next); else requestAnimationFrame(() => next()); };
+      rec.ondataavailable = e => { if (e.data && e.data.size) got.push(e.data); }; rec.onerror = end; S.rec = end; $("saveVid").textContent = "停下并保存"; say("正在录，视频多长就录多久，大小 " + c.width + "×" + c.height + "。录的时候别切走。"); film.addEventListener("ended", end); film.pause(); film.muted = false; tools();
+      const go = () => { film.removeEventListener("seeked", go); if (!on) return; draw(); rec.start(250); next(); film.play().catch(() => { film.muted = true; film.play().catch(end); }); }; if (film.currentTime < 0.01) go(); else { film.addEventListener("seeked", go); film.currentTime = 0; }
+    };
+    roll(Math.min(1, Math.sqrt(2.6e6 / (w * h))));
   };
 
   /* ------------------------------------------------------------ the built-in example */

@@ -57,13 +57,14 @@
     return { X, n, H, y: Float64Array.from({ length: n }, (v, w) => off + w * HOP + L / 2 - 0.5) };
   }
 
-  /* Next to a multiple of 1/8 or 1/16 a steady line may be the file's own block grid: such windows say nothing. */
-  const grid = new Uint8Array(F + 1); for (let b = 0; b <= F; b++) { const f = b / NF; if (fold(f * 8) / 8 < 0.0068 || fold(f * 16) / 16 < 0.0025) grid[b] = 1; }
+  /* Next to a multiple of 1/8 or 1/16 a steady line may be the file's own block grid: such windows say nothing. In films (2) also at 1/32. */
+  let FILM = 0;
+  const grid = new Uint8Array(F + 1); for (let b = 0; b <= F; b++) { const f = b / NF; if (fold(f * 8) / 8 < 0.0068 || fold(f * 16) / 16 < 0.0025) grid[b] = 1; else if (fold(f * 32) / 32 < 0.0015) grid[b] = 2; }
   /* The patterns a pulled photo carries, in cycles per original row: the blending itself (1), the camera's two-pixel
      pattern (1/2), the block grid of an earlier save (n/8); each may be copied to + m/8 by the grid of the last save. */
   const QS = [1, 0.5, 0.125, 0.25, 0.375, 0.625, 0.75, 0.875];
   /* The cell of a pattern in the table for factor s changing by d per row: index, or -1 where it cannot be seen. mirrored: the frequency was folded back into the table. */
-  let mirrored = false; function cell(q, m, s, d) { let f = q / s + m / 8, c = -q * d / (s * s); f -= Math.round(f); mirrored = f < 0; if (mirrored) { f = -f; c = -c; } const j = Math.round(c / DC) + J, b = Math.round(f * NF); return j < 0 || j >= M || b >= F || f < 0.04 || (grid[b] && Math.abs(c) < 1.5e-4) ? -1 : j * F + b; }
+  let mirrored = false; function cell(q, m, s, d) { let f = q / s + m / 8, c = -q * d / (s * s); f -= Math.round(f); mirrored = f < 0; if (mirrored) { f = -f; c = -c; } const j = Math.round(c / DC) + J, b = Math.round(f * NF); return j < 0 || j >= M || b >= F || f < 0.04 || ((grid[b] === 1 || (FILM && grid[b])) && Math.abs(c) < 1.5e-4) ? -1 : j * F + b; }
   /* Power of one pattern along a way, all windows in step (group 0) or in step only within groups. Plain noise = 1 per group. */
   function sum(tab, t, q, m, group) {
     const { X, n, y } = tab; let v = 0, re = 0, im = 0, k = 0, c = 0, g = 0;
@@ -76,8 +77,8 @@
 
   /* ------------------------------------------------------------ candidates: any shape */
   const CAR = []; for (const q of [1, 0.5]) for (let m = 0; m < 8; m++) CAR.push([q, m]); for (const q of QS.slice(2)) for (const m of [0, 1, 7]) CAR.push([q, m]);
-  const sOf = i => S0 + i * DS, dOf = j => (j - A) * DA; let CELL = null;
-  const cells = () => CELL || (CELL = CAR.map(([q, m]) => { const o = new Int32Array(N); for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) o[i * NA + j] = cell(q, m, sOf(i), dOf(j)); return o; }));
+  const sOf = i => S0 + i * DS, dOf = j => (j - A) * DA, CELL = [];
+  const cells = () => CELL[FILM] || (CELL[FILM] = CAR.map(([q, m]) => { const o = new Int32Array(N); for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) o[i * NA + j] = cell(q, m, sOf(i), dOf(j)); return o; }));
   const EV = new Float64Array(512); for (let i = 0; i < 512; i++) EV[i] = Math.exp(i / 8 * 0.8) / 5;                     // likelihood of a power reading if a line of unknown strength is there
   /* Best way down when pattern c shows with chance w[c]. All patterns vote for the same factor. Rising first, then falling. */
   function follow(tab, w) {
@@ -123,9 +124,9 @@
     const Y = [y0], S = [1], m = sh ? Math.max(3, Math.min(sh === 2 ? 10 : 7, Math.round(R / 70))) : 1, f = t => 1 + (p.k - 1) * G[sh](t); for (let i = 1; i <= m; i++) { const v = y0 + R * i / m; if (v > H - 25) break; Y.push(v); S.push(f(i / m)); } Y.push(H); S.push(y0 + R > H ? f((H - y0) / R) : after(p, p.k)); return { y0, Y, S };
   }
   /* what each window says about factor s (steps of 0.003) changing by d per row (steps of 0.00008), for every leading pattern */
-  const FS = 240, FD = 25, FN = 2 * FD + 1, NL = LEAD.length; let FC = null;
+  const FS = 240, FD = 25, FN = 2 * FD + 1, NL = LEAD.length, FCS = [];
   function votes(tab) {
-    if (!FC) { FC = new Int32Array(FS * FN * NL); for (let a = 0, o = 0; a < FS; a++) for (let b = -FD; b <= FD; b++) for (const [q, m] of LEAD) FC[o++] = cell(q, m, 1.05 + (a + 0.5) * 0.003, b * 8e-5); }
+    let FC = FCS[FILM]; if (!FC) { FC = FCS[FILM] = new Int32Array(FS * FN * NL); for (let a = 0, o = 0; a < FS; a++) for (let b = -FD; b <= FD; b++) for (const [q, m] of LEAD) FC[o++] = cell(q, m, 1.05 + (a + 0.5) * 0.003, b * 8e-5); }
     const { X, n } = tab, V = new Float32Array(n * FC.length), P = new Float32Array(M * F); for (let w = 0, o = 0; w < n; w++) { for (let i = 0, p = w * M * F * 2; i < M * F; i++, p += 2) P[i] = Math.min(9, Math.log(0.2 + 0.2 * Math.exp(0.75 * Math.min(50, X[p] * X[p] + X[p + 1] * X[p + 1])))); for (let i = 0; i < FC.length; i++, o++) V[o] = FC[i] < 0 ? -0.3 : P[FC[i]]; } return V;
   }
   function shapes(tab) {
@@ -222,7 +223,7 @@
       for (const q of OVER) { const h = look(q, 0); if (h && h.E > 8) e += q === 2 ? 0.7 : 2.2; }
       if (B != null && lead) e -= 0.55 * Math.max(0, Math.log(lead.E / Math.max(B, 1)) - 1);
       const g = Math.max(0.05, tab.grid); if (!lead) { let v = null; for (let m = 1; m < 8; m++) { const h = w.P["1+" + m]; if (h && h.E > 13 && (!v || h.E > v.E)) v = h; } if (v) { e += Math.log(30 * g * (v.m === 1 ? 0.45 : v.m === 2 ? 0.3 : v.m === 7 ? 0.1 : 0.04)); used.add(lineOf(v)); } }
-      else { const nu = lead.q / Math.max(...w.t.s), up = nu >= Math.round(nu), f = fold(nu), C = COPY[f < 0.107 ? 0 : f < 0.23 ? 1 : 2]; for (let m = 1; m < 8; m++) { const h = look(lead.q, m); if (!h) continue; const c = C[(up ? 8 - m : m) - 1], r = h.E / lead.E; if (h.E <= 8) { const p = g * (1 - c[0]) * Math.min(1, lead.E / 80); e += Math.log(1 - p + p * lr(h.E)); } else e += Math.log(30 * g * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); } }
+      else { const nu = lead.q / Math.max(...w.t.s), up = nu >= Math.round(nu), f = fold(nu), C = (tab.film ? T._.FILM : COPY)[f < 0.107 ? 0 : f < 0.23 ? 1 : 2]; for (let m = 1; m < 8; m++) { const h = look(lead.q, m); if (!h) continue; const c = C[(up ? 8 - m : m) - 1], r = h.E / lead.E; if (h.E <= 8) { const p = g * (1 - c[0]) * Math.min(1, lead.E / (tab.film ? 400 : 80)); e += Math.log(1 - p + p * lr(h.E)); } else e += Math.log(30 * g * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); } }
       for (const l of lines) { let m = 0; if (used.has(l)) for (const h of w.sums) if (h.E > m && lineOf(h) === l) m = h.E; e -= Math.max(0, used.has(l) ? Math.min(5, 0.35 * (l.E - m)) : Math.min(4, 0.8 + 0.5 * Math.log(l.E / 13))); }
       w.score = e - 0.6 * w.rough + 0.1 * Math.min(w.net, 400);
     }
@@ -245,8 +246,8 @@
   }
   /* R, C: the series of the rows and of the columns, more: ways that others have proposed, known: a factor that is certain below some row.
      → the most believable ways first */
-  T.bend = function (R, C, two, more, known) {
-    const H = R.n; if (H < 640) return null; const z = whiten(R.z, spectrum(R.z, 0, H)); quiet(z, C); const tab = table(z), Sp = spectrum(R.plain, 0, H); tab.grid = Math.min(1, Math.max(at(Sp, 1 / 8, 1), at(Sp, 2 / 8, 1), at(Sp, 3 / 8, 1)) / 60);   // a file that never was a JPEG has no block grid, and then lines have no copies
+  T.bend = function (R, C, two, more, known, film) {
+    const H = R.n; if (H < 640) return null; FILM = film ? 1 : 0; const z = whiten(R.z, spectrum(R.z, 0, H)); quiet(z, C); const tab = table(z), Sp = spectrum(R.plain, 0, H); tab.film = film; tab.grid = Math.min(1, Math.max(at(Sp, 1 / 8, 1), at(Sp, 2 / 8, 1), at(Sp, 3 / 8, 1)) / 60);   // a file that never was a JPEG has no block grid, and then lines have no copies
     const cand = walks(tab).flatMap(r => [knots(tab, r, false), knots(tab, r, true)]); for (const p of shapes(tab).slice(0, 10).concat(known ? leadIns(tab, known) : [])) cand.push(Object.assign(fromShape(p, H), { stage: 2 })); for (const w of more || []) cand.push(Object.assign(copy(w), { stage: 3 }));
     if (!cand.length) return { strong: 0, ways: [], tab }; let ways = cand.map(c => polish(tab, c, c.stage)).sort((p, q) => q.net - p.net), strong = ways[0].net; const done = []; if (!(strong > 0)) return { strong: 0, ways: [], tab };
     ways = ways.map(w => { if (done.length >= 8 || w.net < 0.35 * strong || done.some(q => apart(q, w, H) < 0.001)) return w; done.push(w); return refine(tab, w, 1); }); strong = Math.max(...ways.map(w => w.net));
@@ -276,7 +277,7 @@
   T.bend.join = function (o, acc, R, C, two) {
     const H = R.n; if (H < 640) return o; const found = o.found && o.clear, tips = [], most = q => Math.max(0, ...q.map(x => x.net)), clearly = (v, x) => v - x > 6 + 0.05 * v;
     if (o.found || o.whole) { const y0 = o.found ? o.y0 + (o.ramp || 0) / 2 : 4, y1 = o.found ? o.y1 : H; if (o.ramp) tips.push(wayOf(o, H)); tips.push(wayOf({ y0, y1, k: o.k }, H)); for (const q of (o.ranked || []).slice(1, 4)) tips.push(wayOf({ y0, y1, k: q.s }, H)); }
-    const { ways, tab } = T.bend(R, C, two, tips, found && o), old = found && wayOf(o, H), own = found && worthOf(tab, trail(tab.y, old)).all, white = () => R.w || (R.w = whiten(R.z, spectrum(R.z, 0, H)));
+    const { ways, tab } = T.bend(R, C, two, tips, found && o, acc.film), old = found && wayOf(o, H), own = found && worthOf(tab, trail(tab.y, old)).all, white = () => R.w || (R.w = whiten(R.z, spectrum(R.z, 0, H)));
     const answer = (w, sure) => {
       const rest = ways.filter(q => apart(q, w, H) > 0.012), grown = q => clearly(q.net, steadyNet(tab, q)), p = plain(w, H, grown(w)), q = Object.assign({}, o, p, { found: true, whole: null, clear: true, margin: rest.length ? w.score - rest[0].score : 30, power: w.net, followed: true, above: null, below: null }); q.sure = !!sure || (q.margin > 6 && w.net > 45 && w.score > 3);
       q.ranked = [{ s: p.k, e: w.score, p }]; if (rest.length) { const n = plain(rest[0], H, grown(rest[0])); q.ranked.push({ s: n.k, e: rest[0].score, p: n }); }

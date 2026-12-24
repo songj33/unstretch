@@ -45,7 +45,7 @@
      the rows around. An enlarged band whose beat lies close to the grid would print its own beat onto
      the rows above that way, so there it is averaged over the whole picture (split = -1) or on each
      side of a known start (split = row). */
-  function clean(v, n, split) {
+  function clean(v, n, split, big) {
     const z = new Float32Array(n), c = new Float64Array(n + 1), r = 12, P = 16, m = Math.floor(n / P), half = 16, s = new Float32Array(n);
     for (let i = 0; i < n; i++) c[i + 1] = c[i] + v[i];
     for (let i = 0; i < n; i++) { const a = Math.max(0, i - r), b = Math.min(n, i + r + 1); z[i] = v[i] - (c[b] - c[a]) / (b - a); }
@@ -56,10 +56,17 @@
       if (split === -1) { a = 0; b = m; } else if (sb) { if (k < sb) { b = Math.min(b, sb); a = Math.max(0, Math.min(a, b - 2 * half)); } else { a = Math.max(a, sb); b = Math.min(m, Math.max(b, a + 2 * half)); } }
       z[i] -= (cum[b * P + p] - cum[a * P + p]) / (b - a);
     }
+    if (big) ungrid(z, n, big, 8, split);
     for (let i = 0; i < n; i++) c[i + 1] = c[i] + z[i] * z[i];
     for (let i = 0; i < n; i++) { const a = Math.max(0, i - 96), b = Math.min(n, i + 97); s[i] = Math.sqrt((c[b] - c[a]) / (b - a)); }
     for (let i = 0; i < n; i++) { const l = 3 * s[i]; if (z[i] > l) z[i] = l; else if (z[i] < -l) z[i] = -l; }
     return { z, s };
+  }
+  /* The same for the 64-row blocks of HEVC, VP9 and AV1, which only films need. */
+  function ungrid(z, n, P, half, split) {
+    const m = Math.floor(n / P), sb = split > 0 ? Math.min(m - 3, Math.max(3, Math.round(split / P))) : 0; if (m < 6) return; const cum = new Float64Array((m + 1) * P);
+    for (let k = 0; k < m; k++) for (let p = 0; p < P; p++) cum[(k + 1) * P + p] = cum[k * P + p] + z[k * P + p];
+    for (let i = 0; i < n; i++) { const k = Math.min(m - 1, Math.floor(i / P)), p = i % P; let a = Math.max(0, k - half), b = Math.min(m, k + half + 1); if (split === -1) { a = 0; b = m; } else if (sb) { if (k < sb) b = Math.min(b, sb); else a = Math.max(a, sb); } z[i] -= (cum[b * P + p] - cum[a * P + p]) / (b - a); }
   }
   function unit(z) { let s = 0; for (const v of z) s += v * v; s = Math.sqrt(s / Math.max(1, z.length)) || 1; for (let i = 0; i < z.length; i++) z[i] /= s; }
   /* Two statistics that move in opposite directions (mean second difference, share of near-zero
@@ -70,13 +77,13 @@
       if (use && !use(j)) { strips.push(null); lum.push(null); sd.push(null); continue; }
       for (let i = 0; i < n; i++) { const q = i * STRIPS + j, c = st.C[q] || 1; v[i] = Math.log(st.A[q] / c + 0.02); u[i] = st.B[q] / c; l[i] = st.L[q] / c; }
       for (const a of [v, u, l]) { a[0] = a[1]; a[n - 1] = a[n - 2]; }
-      const a = clean(v, n, split), b = clean(u, n, split), zs = new Float32Array(n);
+      const a = clean(v, n, split, st.big), b = clean(u, n, split, st.big), zs = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const sa = a.s[i], sb = b.s[i], ia = sa > 1e-3 ? 1 / (sa + 0.004) : 0, ib = sb > 5e-4 ? 1 / (sb + 0.002) : 0;
         zA[i] += a.z[i] * ia * ia * sa; zB[i] += b.z[i] * ib * ib * sb;
         zs[i] = (ia ? a.z[i] / sa : 0) - (ib ? b.z[i] / sb : 0);
       }
-      strips.push(zs); lum.push(clean(l, n).z); sd.push(a.s);
+      strips.push(zs); lum.push(clean(l, n, 0, st.big).z); sd.push(a.s);
     }
     unit(zA); unit(zB);
     const z = new Float32Array(n), q = new Float64Array(n + 1); for (let i = 0; i < n; i++) { z[i] = zA[i] - zB[i]; q[i + 1] = q[i] + z[i] * z[i]; }
@@ -84,7 +91,7 @@
     // the same without taking the block grid out: only used to look for the camera's own two-pixel pattern
     for (let i = 0; i < n; i++) { let a = 0, c = 0; for (let j = 0; j < STRIPS; j++) if (!use || use(j)) { a += st.A[i * STRIPS + j]; c += st.C[i * STRIPS + j]; } v[i] = Math.log(a / (c || 1) + 0.02); } v[0] = v[1]; v[n - 1] = v[n - 2];
     const plain = new Float32Array(n), pc = new Float64Array(n + 1); for (let i = 0; i < n; i++) pc[i + 1] = pc[i] + v[i]; for (let i = 0; i < n; i++) { const a = Math.max(0, i - 12), b = Math.min(n, i + 13); plain[i] = v[i] - (pc[b] - pc[a]) / (b - a); }
-    return { z: out, plain, strips, lum, sd, n };
+    out.big = plain.big = st.big; return { z: out, plain, strips, lum, sd, n };
   };
 
   /* ------------------------------------------------------------ spectra */
@@ -116,7 +123,7 @@
     for (let i = 0; i <= M + step; i += step) { const s = []; for (let q = Math.max(2, i - hw); q < Math.min(M, i + hw); q += Math.max(1, u >> 1)) s.push(P[q]); v.push(median(s) / Math.LN2 + 1e-12); }
     for (let i = 0; i <= M; i++) { const k = Math.floor(i / step), f = i / step - k; P[i] /= v[k] * (1 - f) + v[k + 1] * f; }
     const noise = f => { const x = fold(f) * nf / step, k = Math.min(v.length - 2, Math.floor(x)); return (v[k] + (v[k + 1] - v[k]) * (x - k)) / (0.375 * n); };
-    return { P, nf, n, M, noise };
+    return { P, nf, n, M, noise, big: z.big };
   }
   /* The same series with its noise made even across frequencies (phases untouched) and along the
      rows. Short stretches of rows can then be compared without strong slow changes leaking in. */
@@ -125,20 +132,21 @@
     for (let i = 0; i <= nf >> 1; i++) { const f = i / nf, g = f < 0.02 ? 0 : 1 / Math.sqrt(Math.max(1e-4, S.noise(f))); re[i] *= g; im[i] *= -g; if (i && i < nf >> 1) { re[nf - i] *= g; im[nf - i] *= -g; } }
     F(re, im); const w = new Float32Array(n), c = new Float64Array(n + 1), sd = i => { const a = Math.max(0, i - 64), b = Math.min(n, i + 65); return Math.sqrt((c[b] - c[a]) / (b - a)) || 1; };
     for (let i = 0; i < n; i++) { w[i] = re[i] / nf; c[i + 1] = c[i] + w[i] * w[i]; } const o = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const l = 3 * sd(i); o[i] = Math.max(-l, Math.min(l, w[i])); } for (let i = 0; i < n; i++) c[i + 1] = c[i] + o[i] * o[i]; for (let i = 0; i < n; i++) w[i] = o[i] / sd(i); return w;
+    for (let i = 0; i < n; i++) { const l = 3 * sd(i); o[i] = Math.max(-l, Math.min(l, w[i])); } for (let i = 0; i < n; i++) c[i + 1] = c[i] + o[i] * o[i]; for (let i = 0; i < n; i++) w[i] = o[i] / sd(i); w.big = z.big; return w;
   }
   const fold = f => Math.abs(f - Math.round(f));
   function at(S, f, w) { f = fold(f) * S.nf; const r = (w || 0.5) * S.nf / S.n, b = Math.min(S.M, Math.ceil(f + r)); let m = 0; for (let i = Math.max(0, Math.floor(f - r)); i <= b; i++) if (S.P[i] > m) m = S.P[i]; return m; }
   /* Close to a harmonic of the present file's 8- or 16-pixel block grid? Slow changes in the grid's
      strength put side lines next to it, so stay a little away. */
-  function onGrid(f, n, g) { f = fold(f); return Math.abs(f * 8 - Math.round(f * 8)) / 8 < (g || 2.4) / n || Math.abs(f * 16 - Math.round(f * 16)) / 16 < 1.5 / n; }
+  const off = (f, m) => Math.abs(f * m - Math.round(f * m)) / m;
+  function onGrid(f, n, g, big) { f = fold(f); return off(f, 8) < (g || 2.4) / n || off(f, 16) < 1.5 / n || (big && (off(f, 32) < 1.5 / n || off(f, 64) < 0.8 / n)); }
   function peaks(S, thr, g) {
     const out = [], used = new Uint8Array(S.M + 1), idx = [];
     for (let i = Math.round(0.028 * S.nf); i < S.M; i++) if (S.P[i] > thr && S.P[i] >= S.P[i - 1] && S.P[i] >= S.P[i + 1]) idx.push(i);
     idx.sort((p, q) => S.P[q] - S.P[p]); const r = 3 * S.nf / S.n;
     for (const i of idx) {
       if (used[i]) continue; for (let q = Math.max(0, Math.floor(i - r)); q <= Math.min(S.M, i + r); q++) used[q] = 1;
-      if (!onGrid(i / S.nf, S.n, g)) { const a = S.P[i - 1], b = S.P[i], c = S.P[i + 1], d = a - 2 * b + c < 0 ? 0.5 * (a - c) / (a - 2 * b + c) : 0; out.push({ f: (i + d) / S.nf, p: b }); }
+      if (!onGrid(i / S.nf, S.n, g, S.big)) { const a = S.P[i - 1], b = S.P[i], c = S.P[i + 1], d = a - 2 * b + c < 0 ? 0.5 * (a - c) / (a - 2 * b + c) : 0; out.push({ f: (i + d) / S.nf, p: b }); }
       if (out.length > 24) break;
     }
     return out;
@@ -162,7 +170,7 @@
     const m = Math.hypot(sr, si) || 1; let good = 0; for (const v of A) if ((v[0] * sr + v[1] * si) / m > 1.2) good++;
     return { coherence: m * m / Math.max(1e-9, ns * inc), strips: good / Math.max(1, ns), n: ns, light: lum / Math.max(1, ns) };
   }
-  T._ = { spectrum, peaks, at, vet, along, onGrid, fold, median, whiten: (z, S) => whiten(z, S), get COPY() { return COPY; }, backing: (...a) => backing(...a) };
+  T._ = { spectrum, peaks, at, vet, along, onGrid, fold, median, sideline: (...a) => sideline(...a), whiten: (z, S) => whiten(z, S), get COPY() { return COPY; }, get FILM() { return FILM; }, backing: (...a) => backing(...a) };
 
   /* ------------------------------------------------------------ the search */
   /* PAIR: how equal the two side lines of the grid are at least. CHANCE: one place in 30 has a line by
@@ -176,15 +184,15 @@
      strong. A real beat that happens to lie there has a partner too, its own copy, but a much weaker
      one. The strongest line of the family decides, so that a beat is never dropped and its copy kept. */
   function sideline(S, f, p) {
-    let F = f, P = p; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8), v = g > 0.022 && !onGrid(g, S.n, 2) ? at(S, g, 0.7) : 0; if (v > P) { P = v; F = g; } }
-    const near8 = Math.round(F * 8) / 8, near16 = Math.round(F * 16) / 16, m = Math.abs(F - near8) <= 0.011 ? 2 * near8 - F : Math.abs(F - near16) < 0.0035 ? 2 * near16 - F : null; if (m == null) return false;
-    return Math.sqrt(at(S, m, 0.8)) + 0.9 > PAIR * Math.sqrt(P);
+    let F = f, P = p; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8), v = g > 0.022 && !onGrid(g, S.n, 2, S.big) ? at(S, g, 0.7) : 0; if (v > P) { P = v; F = g; } }
+    const near8 = Math.round(F * 8) / 8, near16 = Math.round(F * 16) / 16, near32 = Math.round(F * 32) / 32, m = Math.abs(F - near8) <= 0.011 ? 2 * near8 - F : Math.abs(F - near16) < 0.0035 ? 2 * near16 - F : S.big && Math.abs(F - near32) < 0.003 ? 2 * near32 - F : null; if (m == null) return false;
+    return Math.sqrt(at(S, m, 0.8)) + 0.9 > (S.big ? 0.5 : PAIR) * Math.sqrt(P);
   }
   /* A smooth backdrop saved with strong compression turns into even steps that beat against the 8-row
      blocks. That gives a whole family of lines, f and f ± n/8, all about equally strong. A real beat
      is copied to the same places, but much weaker. → strength of the four best copies, against the line. */
   function copies(S, f, p) {
-    const o = []; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8); if (g > 0.022 && !onGrid(g, S.n, 2)) o.push(at(S, g, 0.7)); } if (o.length < 4) return 0;
+    const o = []; for (let n = 1; n < 8; n++) { const g = fold(f + n / 8); if (g > 0.022 && !onGrid(g, S.n, 2, S.big)) o.push(at(S, g, 0.7)); } if (o.length < 4) return 0;
     o.sort((a, b) => b - a); return Math.pow(o[0] * o[1] * o[2] * o[3], 0.25) / p;
   }
   /* Lines in windows of many lengths and positions; the strongest window is kept for each. */
@@ -219,6 +227,9 @@
     [[0.27, 0.7, 0.02, 0.004, 0.004], [0.53, 0.46, 0.006, 0.004, 0.004], [0.84, 0.15, 0.006, 0.004, 0.004], [0.39, 0.58, 0.03, 0.004, 0.004], [0.55, 0.42, 0.015, 0.004, 0.008], [0.39, 0.55, 0.055, 0.004, 0.004], [0.17, 0.71, 0.11, 0.006, 0.004]],
     [[0.38, 0.51, 0.085, 0.008, 0.014], [0.65, 0.32, 0.014, 0.005, 0.01], [0.66, 0.27, 0.045, 0.012, 0.01], [0.62, 0.31, 0.025, 0.012, 0.018], [0.76, 0.2, 0.013, 0.01, 0.01], [0.58, 0.4, 0.008, 0.006, 0.01], [0.19, 0.69, 0.09, 0.012, 0.01]],
     [[0.07, 0.47, 0.24, 0.085, 0.13], [0.19, 0.45, 0.11, 0.12, 0.13], [0.76, 0.15, 0.022, 0.02, 0.04], [0.55, 0.34, 0.042, 0.012, 0.045], [0.59, 0.32, 0.033, 0.025, 0.033], [0.51, 0.33, 0.065, 0.048, 0.04], [0.25, 0.51, 0.14, 0.04, 0.055]]];
+  /* The same for films: how often there is no copy. Codecs smooth the edges of their blocks and move them about, so
+     the beat stands nearly alone, and a copy is never more than half as strong. Counted on 90 clips. */
+  const FILM = [[0.9, 0.6, 0.9, 0.75, 0.92, 0.85, 0.55], [0.95, 0.78, 0.9, 0.66, 0.95, 0.55, 0.92], [0.6, 0.6, 0.7, 0.66, 0.92, 0.55, 0.85]].map(r => r.map(c => [c, 0.985 - c, 0.006, 0.004, 0.004]));
   /* Likelihood ratio of a power reading: a line of unknown strength against plain noise. Capped,
      because in a picture full of lines about one place in fifty has one by chance. */
   const lr = P => { const c = Math.min(P, 10.7); return Math.exp(0.8 * c) / ((c + 1) * 9); };
@@ -228,7 +239,7 @@
   function judge(S, s, sf, fam, strong) {
     const hit = [], seen = [], mx = maxima(S), used = new Set();
     const look = (x, q) => {
-      const f = fold(x); if (f < 0.022 || onGrid(f, S.n, 2) || seen.some(g => Math.abs(g - f) < 1.2 / S.n)) return null; seen.push(f);
+      const f = fold(x); if (f < 0.022 || onGrid(f, S.n, 2, S.big) || seen.some(g => Math.abs(g - f) < 1.2 / S.n)) return null; seen.push(f);
       let best = null, near = false; for (const l of mx) { const d = Math.abs(l.f - f) * S.n; if (d > 4) continue; if (d < 0.25 + 1.2 / Math.sqrt(l.p) + sf * q) { if (used.has(l)) near = true; else if (!best || l.p > best.p) best = l; } else if (l.p > 12 && d < 2) near = true; }
       if (best) { if (best.p > 8) used.add(best); return best.p; } return near ? null : Math.min(5, at(S, f, 0.25));
     };
@@ -238,7 +249,7 @@
       if (F.set && any) e += Math.log(1 - F.w + F.w * set);
     }
     let top = null; for (const h of hit) if (!top || h.p > top.p) top = h;
-    if (B != null && top) e -= 0.55 * Math.max(0, Math.log(top.p / Math.max(B, 1)) - 1);          // the beat should not be far weaker than what it carries along
+    if (B != null && top) e -= (fam.film ? 1 : 0.55) * Math.max(0, Math.log(top.p / Math.max(B, 1)) - 1);          // the beat should not be far weaker than what it carries along
     // the beat's own second harmonic: weak, a third of the beat at the very most
     if (B > 60) { const P2 = look(2 / s, 2); if (P2 != null && P2 < 0.4 * B) { const w = P2 < 0.12 * B ? 0.4 : 0.1; if (P2 > 6) e += Math.log(1 - w + w * lr(P2)); if (P2 > 8) hit.push({ q: 2, d: 0, f: fold(2 / s), p: P2 }); } }
     // in a file that was never compressed the third and fourth show up as well
@@ -246,13 +257,13 @@
     // The last save's block grid copies the strongest line to ± n/8, how strongly was measured (COPY above).
     const nu = top ? top.q / s : 0, up = nu >= Math.round(nu), exact = top ? Math.round(nu) + (up ? top.f : -top.f) : 0;
     if (top) for (let n = 1; n < 8; n++) {
-      const P = look(exact + n / 8, 0); if (P == null) continue; const c = COPY[top.f < 0.107 ? 0 : top.f < 0.23 ? 1 : 2][(up ? 8 - n : n) - 1], r = P / top.p;
-      if (P <= 8) { const w = (1 - c[0]) * Math.min(1, top.p / 80); e += Math.log(1 - w + w * lr(P)); continue; }
+      const P = look(exact + n / 8, 0); if (P == null) continue; const c = (fam.film ? FILM : COPY)[top.f < 0.107 ? 0 : top.f < 0.23 ? 1 : 2][(up ? 8 - n : n) - 1], r = P / top.p;
+      if (P <= 8) { const w = (1 - c[0]) * Math.min(1, top.p / (fam.film ? 400 : 80)); e += Math.log(1 - w + w * lr(P)); continue; }
       e += Math.log(CHANCE * c[r < 0.4 ? 1 : r <= 1 ? 2 : r < 2.5 ? 3 : 4]); hit.push({ q: top.q, d: n / 8, f: fold(exact + n / 8), p: P });
     }
     if (!top) { // the beat itself can be hidden, above all at high frequencies, and only its copies stand out
       const nu = 1 / s, up = nu >= Math.round(nu), x = Math.round(nu) + (up ? 1 : -1) * fold(nu), C = []; for (let n = 1; n < 8; n++) { const P = look(x + n / 8, 0); if (P != null) C.push([n, P]); } C.sort((p, q) => q[1] - p[1]);
-      if (C.length && C[0][1] > 13) { const m = up ? 8 - C[0][0] : C[0][0]; e += Math.log(CHANCE * (m === 1 ? 0.45 : m === 2 ? 0.3 : m === 7 ? 0.1 : 0.04)); C.forEach(([n, P], i) => { if (P > 8) hit.push({ q: 1, d: n / 8, f: fold(x + n / 8), p: P }); if (i) e += P > 8 ? Math.log(CHANCE * 0.2) : Math.log(1 - 0.35 * Math.min(1, C[0][1] / 80)); }); }
+      if (C.length && C[0][1] > 13) { const m = up ? 8 - C[0][0] : C[0][0]; e += Math.log(CHANCE * (fam.film ? 0.1 : 1) * (m === 1 ? 0.45 : m === 2 ? 0.3 : m === 7 ? 0.1 : 0.04)); C.forEach(([n, P], i) => { if (P > 8) hit.push({ q: 1, d: n / 8, f: fold(x + n / 8), p: P }); if (i) e += P > 8 ? Math.log(CHANCE * 0.2) : Math.log(1 - 0.35 * Math.min(1, C[0][1] / 80)); }); }
     }
     const copy = l => hit.some(h => !h.d && h.p > 1.2 * l.p && [1, 2, 3, 4, 5, 6, 7].some(n => Math.abs(fold(h.f + n / 8) - l.f) < 1.2 / S.n));
     for (const l of strong) if (!hit.some(h => Math.abs(h.f - l.f) < 1.2 / S.n) && !copy(l)) e -= Math.min(4, 0.8 + 0.5 * Math.log(l.p / 13));
@@ -335,7 +346,7 @@
     const H = acc.H, W = acc.W; if (H < 400 || W < 200) return { found: false, whole: null, uniform: null, lines: [], power: 0, tooSmall: true };
     const R = T.series(acc.row), C = T.series(acc.col), Rx = spectrum(C.plain, 0, W), Ry = spectrum(R.plain, 0, Math.round(0.3 * H));
     // does the camera's two-pixel colour pattern exist here? The columns still have it as it was.
-    const v = Math.max(at(Rx, 0.5, 2), at(Ry, 0.5, 2)), two = v > 100 ? 0.6 : v > 30 ? 0.4 : v > 12 ? 0.2 : 0.03, o = steady(acc, R, C, two); return T.bend && !crushed ? T.bend.join(o, acc, R, C, two) : o;   // crushed: saved so hard that the file makes beats of its own
+    const v = Math.max(at(Rx, 0.5, 2), at(Ry, 0.5, 2)), two = acc.film ? 0.2 : v > 100 ? 0.6 : v > 30 ? 0.4 : v > 12 ? 0.2 : 0.03, o = steady(acc, R, C, two); return T.bend && !crushed ? T.bend.join(o, acc, R, C, two) : o;   // crushed: saved so hard that the file makes beats of its own
   };
   /* one factor, the same for all rows from some row on */
   function steady(acc, R, C, two) {
@@ -351,7 +362,7 @@
     const vert = lines.filter(l => !kin(l)); out.lines = vert;
     if (!vert.length) return out;
     // the factor that explains the lines best
-    const lead = vert[0], fam = families(old.map(o => o.f), two), qall = [1].concat(fam.flatMap(F => F.q)); let a = lead.a, b = lead.b, S = spectrum(R.z, a, b), best = null, sh = null, ranked = [];
+    const lead = vert[0], fam = Object.assign(families(old.map(o => o.f), two), { film: acc.film }), qall = [1].concat(fam.flatMap(F => F.q)); let a = lead.a, b = lead.b, S = spectrum(R.z, a, b), best = null, sh = null, ranked = [];
     for (let round = 0; round < 2; round++) {
       const strong = vert.filter(l => Math.min(l.b, b) - Math.max(l.a, a) > 0.5 * Math.min(l.b - l.a, b - a) && at(S, l.f, 1) > 13).slice(0, 8), cand = [];
       for (const l0 of (strong.length ? strong : [lead]).slice(0, 5)) for (const l of [maxima(S).reduce((p, q) => Math.abs(q.f - l0.f) < Math.abs(p.f - l0.f) ? q : p, { f: -9, p: 1 })]) for (const x of qall) for (const m of [0, 1, 2]) for (const sg of [1, -1]) { const f = m + sg * l.f; if (f <= 0.01) continue; const s = x / f; if (s >= S_MIN && s <= S_MAX) cand.push(judge(S, s, (0.12 + 0.5 / Math.sqrt(l.p)) / x, fam, strong)); }
@@ -367,8 +378,8 @@
       const na = Math.max(0, Math.min(sh.y0 + sh.ramp + 4, sh.y1 - 220)), nb = sh.y1; if (round) break; a = na; b = nb; S = spectrum(R.z, a, b);
     }
     // a beat close to the block grid leaks upward through the grid's removal: take the grid out in another way and look for the start again
-    const tight = Math.min(...sh.qs.map(q => { const f = fold(q / out.k); return Math.abs(f - Math.round(f * 16) / 16); }));
-    if (tight < 0.007) for (const how of [-1, 0]) { const y = sh.y0, Q = T.series(acc.row, null, how || Math.max(160, y)), n = shape(whiten(Q.z, spectrum(Q.z, 0, H)), out.k, sh.qs, H, Math.max(0, Math.min(y + sh.ramp + 4, sh.y1 - 220)), sh.y1); n.qs = sh.qs; if (n.y0 > y + 8 && !(sh.ramp && !n.ramp)) sh = n; else break; }   // the leak can only make the start look too early
+    const tight = m => Math.min(...sh.qs.map(q => off(fold(q / out.k), m)));
+    if (tight(16) < 0.007 || (acc.film && tight(64) < 0.0018)) for (const how of [-1, 0]) { const y = sh.y0, Q = T.series(acc.row, null, how || Math.max(160, y)), n = shape(whiten(Q.z, spectrum(Q.z, 0, H)), out.k, sh.qs, H, Math.max(0, Math.min(y + sh.ramp + 4, sh.y1 - 220)), sh.y1); n.qs = sh.qs; if (n.y0 > y + 8 && !(sh.ramp && !n.ramp)) sh = n; else break; }   // the leak can only make the start look too early
     out.power = lead.p; out.coherence = lead.v.coherence; out.strips = lead.v.strips; out.hits = best.hit.length; out.beat = best.beat; out.score = best.e; out.shape = sh;
     out.ranked = ranked.map(r => ({ s: r.s, e: r.e, beat: r.beat, hit: r.hit })); out.margin = ranked[1] ? best.e - ranked[1].e : 99; if (out.margin < 2.5) out.rival = ranked[1].s;                       // two factors explain it nearly as well
     const B = out.back = backing(acc.row, R, out.k, sh.qs, sh, R.w); out.blind = B.sum < 3;
@@ -379,7 +390,12 @@
     out.found = true; out.y0 = sh.y0; out.ramp = sh.ramp; out.y1 = sh.y1;
     // two different questions. clear: something was certainly enlarged here. sure: and the factor is this one.
     // (on 386 directly saved photos with a known stretch, 19 of 20 factors that pass "sure" were right)
-    out.clear = lead.p >= 28 && best.e >= 5 && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H); out.sure = out.clear && out.margin >= NEED(out.k); return out;
+    out.clear = lead.p >= 28 && best.e >= 5 && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H);
+    // In films a strong beat may stand quite alone. And a codec carries the block grid of a full picture along with a slow zoom,
+    // which looks like a factor just above 1, or just around 2.
+    // A net or a grating in the picture has overtones, and then the lines at half or a third of the frequency are stronger still.
+    if (acc.film) out.clear = (out.clear || (lead.p >= 50 && best.e >= 3 && best.beat >= 0.5 * lead.p && !old.some(o => o.p > lead.p) && sh.y1 - sh.y0 >= Math.max(200, 0.07 * H))) && out.k > 1.07 && Math.abs(out.k - 2) > 0.15 && [2, 3].every(m => at(S, lead.f / m, 1.5) < 1.2 * lead.p);
+    out.sure = out.clear && out.margin >= NEED(out.k); return out;
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = AF;

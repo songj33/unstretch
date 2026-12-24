@@ -1,6 +1,6 @@
 {
   "name": "unstretch",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "还原尺：量出图片和视频里的纵向拉伸（拉腿）滤镜，再压回去，纯前端",
   "license": "GPL-3.0-only",
   "private": true,

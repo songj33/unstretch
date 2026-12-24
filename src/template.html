@@ -53,7 +53,7 @@
     <button type="button" class="btn line" id="playBtn">播放</button>
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="视频进度">
     <span id="timeTxt">0:00 / 0:00</span>
-    <button type="button" class="btn line" id="againBtn">量这一帧</button>
+    <button type="button" class="btn line" id="againBtn" title="从停住的这一刻往后看几秒，加起来量">从这里量</button>
   </div>
   <div class="tools" id="tools" role="group" aria-label="自己量">
     <span>自己量</span>
@@ -98,7 +98,8 @@
     <section>
       <h2>每把尺子靠不靠得住</h2>
       <dl class="trust">
-        <dt>像素暗纹</dt><dd>最灵，不需要背景也不需要人。但只要图后来被缩小过、压得很狠或者加了颗粒，它就没了，所以“没找到”不等于没拉过。</dd>
+        <dt>像素暗纹</dt><dd>最灵，不需要背景也不需要人。但只要图后来被缩小过、压得很狠或者加了颗粒，它就没了，所以“没找到”不等于没拉过。视频会把几十帧加起来看。</dd>
+        <dt>镜头晃动</dt><dd>只有视频能用，而且要手拿着拍的。缩小、压缩它都不怕。架着拍的没有晃动；画面里远近差得多，或者到处都在动，它就不下结论。滤镜只改人、不动背景的，它也看不到。</dd>
         <dt>重复花纹</dt><dd>砖缝、瓷砖、百叶、台阶。很可靠，缩小压缩也不怕，前提是画面里得有。</dd>
         <dt>直线</dt><dd>斜的直线被拉过会在同一行打折。横的和竖的帮不上忙。它是少数能证明“没拉过”的尺子。</dd>
         <dt>人体比例</dt><dd>只是人群平均数，不算证据。有人天生腿长，仰拍和厚底鞋也会显得腿长。</dd>

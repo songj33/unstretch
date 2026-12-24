@@ -14,30 +14,58 @@
     pic: document.createElement("canvas"), ps: 1,                 // a smaller copy for the screen
     p: { y0: 0, y1: 0, k: 1, ramp: 0, kx: 1 }, by: "none",        // the stretch to undo, and where its numbers come from
     all: {}, steps: null, pieces: null, against: null, mine: [], seq: 0,
-    view: "both", sc: 1, tool: null, draft: null, picked: [], near: -1, drag: null, eye: null, mark: null, tween: 0, moving: null, rec: null
+    view: "both", sc: 1, tool: null, draft: null, picked: [], near: -1, drag: null, eye: null, mark: null, tween: 0, moving: null, rec: null,
+    watch: false, seen: 0                                         // a film is being read frame by frame, and how many it has been
   };
 
   /* ------------------------------------------------------------ the measuring worker */
-  const labor = { w: null, job: 0 };
+  const labor = { w: null, job: 0, due: 0 };
   function ask(m, move) { if (labor.w) labor.w.postMessage(Object.assign({ job: labor.job }, m), move || []); }
   function hire() {
-    if (labor.w) labor.w.terminate(); labor.job++;
+    if (labor.w) labor.w.terminate(); labor.job++; labor.due = 0;
     const url = URL.createObjectURL(new Blob([$("engine").textContent, "\n", $("labor").textContent], { type: "text/javascript" }));
     labor.w = new Worker(url); labor.w.onmessage = e => { if (e.data.job === labor.job) heard(e.data); }; labor.w.onerror = e => { e.preventDefault(); heard({ step: "error", message: e.message }); }; setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
+  const grey = d => { const g = new Uint8Array(d.length >> 2); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (77 * d[j] + 150 * d[j + 1] + 29 * d[j + 2] + 128) >> 8; return g; }, rest = ms => new Promise(r => setTimeout(r, ms || 0));
   /* Hand the picture over as grey rows, unscaled: any resize would wipe out the pixel trace. */
   async function measure() {
-    if (!S.W) return; hire(); settled(); const job = labor.job, c = document.createElement("canvas"), T = 384, o = S.crop || { x: 0, y: 0 };
-    S.all = {}; S.pieces = S.against = null; S.steps = S.kind === "video" ? ["lines", "repeat"] : ["trace", "lines", "repeat"]; if (S.by !== "hand") { S.by = "none"; S.p.k = S.p.kx = 1; S.p.ramp = 0; }
+    if (!S.W) return; if (S.rec) S.rec(); hire(); settled(); const job = labor.job, c = document.createElement("canvas"), T = 384, o = S.crop || { x: 0, y: 0 };
+    S.all = {}; S.pieces = S.against = null; S.steps = S.kind === "video" ? ["trace", "shake", "lines", "repeat"] : ["trace", "lines", "repeat"]; S.seen = 0; S.watch = S.kind === "video"; tools(); if (S.by !== "hand") { S.by = "none"; S.p.k = S.p.kx = 1; S.p.ramp = 0; }
     refresh(); c.width = S.W; c.height = Math.min(T, S.H); const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingEnabled = false; ask({ do: "open", w: S.W, h: S.H });
     for (let y = 0; y < S.H; y += T) {
       const h = Math.min(T, S.H - y); x.drawImage(S.full, o.x, o.y + y, S.W, h, 0, 0, S.W, h);
-      const d = x.getImageData(0, 0, S.W, h).data, g = new Uint8Array(S.W * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (77 * d[j] + 150 * d[j + 1] + 29 * d[j + 2] + 128) >> 8;
-      ask({ do: "rows", y, g: g.buffer }, [g.buffer]); await new Promise(r => setTimeout(r)); if (job !== labor.job) return;
+      const g = grey(x.getImageData(0, 0, S.W, h).data); ask({ do: "rows", y, g: g.buffer }, [g.buffer]); await rest(); if (job !== labor.job) return;
     }
+    if (S.kind === "video") { try { await watch(job); } catch (e) { S.watch = false; tools(); } if (job !== labor.job) return; }
     ask({ do: "run", opt: { video: S.kind === "video", quality: S.info ? S.info.quality : 0 } });
   }
+  /* One frame of a film has lost most of the pixel trace, but the filter leaves it at the same rows again and again; and how the
+     picture shakes can only be seen in many. Let the film run for some seconds and hand over what can be caught: the first frames
+     at their own resolution for the pixels, all of them small for the shake. Where it may not play by itself, step through it. */
+  async function watch(job) {
+    const o = S.crop || { x: 0, y: 0 }, W = Math.min(S.W, Math.max(480, Math.round(2.4e6 / S.H))), left = o.x + ((S.W - W) >> 1), c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true }), z = Math.min(1, 540 / Math.min(S.W, S.H)), sw = Math.round(S.W * z), sh = Math.round(S.H * z), d = document.createElement("canvas"), xs = d.getContext("2d", { willReadFrequently: true }), WANT = 90, LONG = 6.4, end = isFinite(film.duration) ? film.duration : 1e9, home = film.currentTime, from = clamp(home, 0, Math.max(0, end - LONG - 0.2)), had = new Set(); let n = 0, last = from;
+    c.width = W; c.height = S.H; d.width = sw; d.height = sh; xs.imageSmoothingQuality = z < 0.45 ? "medium" : "low"; S.watch = true; tools(); const mine = () => job === labor.job, late = performance.now() + 14000;
+    const seek = t => new Promise(r => { const done = () => { clearTimeout(id); film.removeEventListener("seeked", done); r(); }, id = setTimeout(done, 1500); film.addEventListener("seeked", done); film.currentTime = t; });
+    const grab = t => {
+      if (had.has(t)) return; had.add(t); last = Math.max(last, t); xs.drawImage(film, o.x, o.y, S.W, S.H, 0, 0, sw, sh); const s = grey(xs.getImageData(0, 0, sw, sh).data), m = { do: "frame", t, w: W, sw, sh, s: s.buffer }, move = [m.s]; labor.due++;
+      if (n < WANT) { n++; x.drawImage(film, left, o.y, W, S.H, 0, 0, W, S.H); m.g = grey(x.getImageData(0, 0, W, S.H).data).buffer; move.push(m.g); } ask(m, move);
+    };
+    try {
+      if (Math.abs(from - home) > 0.02) await seek(from);
+      const done = () => !mine() || (n >= WANT && last - from > LONG) || document.hidden || performance.now() > late; // a short film runs up to three times: a slow computer misses frames, and other ones each time
+      for (let turn = 0; turn < 3 && (!turn || n < 0.7 * WANT) && !done() && film.requestVideoFrameCallback; turn++) {
+        if (turn) await seek(from); if (!mine() || !await film.play().then(() => true, () => false)) break;
+        await new Promise(r => { const stop = () => done() || film.ended || film.paused, id = setInterval(() => { if (stop()) { clearInterval(id); r(); } }, 120), next = (now, m) => { if (stop()) return; if (labor.due < 3) grab(m.mediaTime); film.requestVideoFrameCallback(next); }; film.requestVideoFrameCallback(next); });
+      }
+      if (!mine()) return; film.pause();
+      if (n < 24) for (let t = film.currentTime; n < 48 && t < end && performance.now() < late + 6000; t += 1 / 30) { await seek(t); if (!mine()) return; grab(t); while (labor.due > 2 && mine()) await rest(4); }
+      if (mine()) await seek(home);
+    } catch (e) { /* then there is only the frame that stands still */ } finally { if (mine()) { S.watch = false; tools(); } }
+  }
+  /* no playing or seeking by hand while the film is being read or recorded */
+  function tools() { for (const id of ["playBtn", "seek", "againBtn"]) $(id).disabled = S.watch || !!S.rec; $("saveVid").disabled = S.watch; if (S.kind === "video") bar(); }
   function heard(m) {
+    if (m.step === "frame") { labor.due--; S.seen = m.n; if (S.steps && m.n % 10 === 1) $("sub").textContent = verdict().t; return; }
     if (m.step === "error") { if (S.steps) { S.steps = null; hint("量的时候出错了：" + (m.message || "不明原因") + "。可以手动调，或者换一张图。", true); refresh(); } return; }
     if (m.step === "line") return lineDone(m);
     if (m.step === "done") { S.pieces = m.pieces; S.against = m.against; S.steps = null; settle(); return; }
@@ -131,30 +159,31 @@
   /* how the factor runs down the picture: at once, fading in, growing to the very bottom, or up and down again */
   const course = p => !(p.ramp > 0) ? "cut" : p.curve && p.curve[p.curve.length - 1][1] < 1 + 0.75 * (p.k - 1) ? "hump" : p.y0 + p.ramp > 0.97 * S.H ? "grow" : "fade";
   const where = p => "从" + row(p.y0) + { cut: "开始。", fade: "开始，到" + row(p.y0 + p.ramp) + "拉满。", grow: "开始，越往下拉得越长。", hump: "开始，" + row(p.y0 + p.ramp) + "附近拉得最长，再往下又慢慢恢复。" }[course(p)];
-  const pct = k => Math.round(Math.abs(k - 1) * 100), row = y => "第 " + Math.round(y) + " 行", WHO = { trace: "像素暗纹", repeat: "重复花纹", lines: "直线" };
+  const pct = k => Math.round(Math.abs(k - 1) * 100), row = y => "第 " + Math.round(y) + " 行", WHO = { trace: "像素暗纹", shake: "镜头晃动", repeat: "重复花纹", lines: "直线" };
   function verdict() {
     const v = S.all.verdict, p = S.p, m = S.mine.find(e => e.id === S.by), busy = !!S.steps; let h, t; const acts = [];
     const grown = p.k > 1.004 ? (course(p) === "hump" ? "中间一段被拉长，最多约 " + pct(p.k) + "%" : p.ramp > 0 ? "下半截逐渐拉长，最多约 " + pct(p.k) + "%" : "下半截被拉长了约 " + pct(p.k) + "%") : p.k < 0.996 ? "下半截被压短了约 " + pct(p.k) + "%" : "", side = Math.abs(p.kx - 1) < 0.012 ? "" : p.kx < 1 ? "整张还被横向压窄了约 " + pct(p.kx) + "%。" : "整张还被横向拉宽了约 " + pct(p.kx) + "%。";
     if (S.kind === "none") return { h: "先打开一张图", t: "可以直接把文件拖进来，也可以粘贴。文件只在你的浏览器里处理，不上传。", acts, busy: false };
     if (S.by === "hand") { h = grown || "现在没有拉伸"; t = (grown ? "这是你手动调的数，不是量出来的。" : "倍数是 1.00，左右两张一样。") + side; if (v && v.state === "stretched") acts.push(["回到自动量的数", () => use(v.p, "auto")]); }
     else if (m) { h = m.across ? (p.kx < 1 ? "整张被横向压窄了约 " : "整张被横向拉宽了约 ") + pct(p.kx) + "%" : grown || "没有拉长"; t = (m.across ? "" : where(p)) + "按你自己量的" + m.name + "算的" + (m.err ? "，误差约 ±" + fx(Math.max(0.01, m.err)) : "") + "。" + (m.across ? "" : side); }
-    else if (!v && busy) { h = "正在量"; t = "先看像素里有没有放大过的痕迹，再找花纹和直线。"; }
+    else if (!v && busy) { h = "正在量"; t = S.seen ? "正在一帧一帧地看，看了 " + S.seen + " 帧。" : "先看像素里有没有放大过的痕迹，再找花纹和直线。"; }
     else if (v && v.state === "stretched") {
       const both = v.from.length > 1; h = v.rival ? "下半截被拉长过，倍数拿不准" : v.least && p.k > 1 ? "下半截至少被拉长了约 " + pct(p.k) + "%" : grown || "下半截被拉长过"; t = (v.least && p.ramp > 0 ? "从" + row(p.y0) + "开始，越往下越长。" : where(p)) + side;
       if (v.rival) { t += "读出来是 ×" + fx(v.p.k) + "，也可能是 ×" + fx(v.rival) + "。看看哪个还原后更自然，或者自己量一处核对。"; acts.push(["用 ×" + fx(v.p.k), () => use(v.p, "auto")], ["用 ×" + fx(v.rival), () => use(v.rivalP || AF.withK(v.p, v.rival), "auto")]); }
-      else t += both ? v.from.map(n => WHO[n]).join("、") + ["", "", "两", "三"][v.from.length] + "把尺子对得上，把握比较大。" : v.level > 2 ? WHO[v.from[0]] + "读得很清楚。" : "这是" + WHO[v.from[0]] + "一把尺子的读数，最好再拿别的核对一下。"; if (v.vague) t += "拉了多少比较清楚，从哪开始、怎么过渡拿不太准。"; if (v.loose) t += "起点那一带比较光滑，真正开始的位置可能还要靠上。"; if (v.least) t += "等距的东西只到" + row(S.all.repeat.low) + "，再往下看不到，那里可能拉得更多。"; else if (v.slant) t += "镜头是仰着或俯着拍的，倍数可能差一成左右。";
-    } else if (busy) { h = "正在量"; t = S.all.trace && !S.all.trace.found ? "像素里没找到痕迹，再看花纹和直线。" : "再看花纹和直线。"; }
-    else if (v && v.state === "clean") { h = "中间没有拉长过"; t = v.clearBy.map(n => WHO[n]).join("和") + "从" + row(v.clearFrom) + "到" + row(v.clearTo) + "一直没变。这一段里要是有哪一行开始拉长，超过 ×1.08 就藏不住。整张一起拉高的话看不出来。"; }
+      else t += both ? v.from.map(n => WHO[n]).join("、") + ["", "", "两", "三", "四"][v.from.length] + "把尺子对得上，把握比较大。" : v.level > 2 ? WHO[v.from[0]] + "读得很清楚。" : "这是" + WHO[v.from[0]] + "一把尺子的读数，最好再拿别的核对一下。"; if (v.vague) t += "拉了多少比较清楚，从哪开始、怎么过渡拿不太准。"; if (v.loose) t += "起点那一带比较光滑，真正开始的位置可能还要靠上。"; if (v.least) t += "等距的东西只到" + row(S.all.repeat.low) + "，再往下看不到，那里可能拉得更多。"; else if (v.slant) t += "镜头是仰着或俯着拍的，倍数可能差一成左右。";
+    } else if (busy) { h = "正在量"; t = (S.all.trace && !S.all.trace.found ? "像素里没找到痕迹，" : "") + (S.steps.includes("shake") ? "再看画面怎么跟着镜头晃。" : "再看花纹和直线。"); }
+    else if (v && v.state === "clean") { const s = v.clearBy.includes("shake"), rows = "从" + row(v.clearFrom) + "到" + row(v.clearTo); h = s ? "背景没有拉长过" : "中间没有拉长过"; t = (s ? "背景" + rows + "都是整片一起晃的。" : v.clearBy.map(n => WHO[n]).join("和") + rows + "一直没变。") + "这一段里要是有哪一行开始拉长，超过 ×" + fx(v.upTo) + " 就藏不住。整张一起拉高" + (s ? "，或者滤镜只改人、不动背景，这里" : "的话") + "看不出来。"; }
     else if (v && v.why === "conflict") { h = "两把尺子对不上"; t = WHO[v.from[0]] + "读出 ×" + fx(v.p.k) + "，" + WHO[v.other.from] + "读出 ×" + fx(v.other.k) + "。可能是画面拼接过、拉过不止一次，或者有一把看错了。"; acts.push(["先按 ×" + fx(v.p.k), () => use(v.p, "auto")], ["先按 ×" + fx(v.other.k), () => use(v.other, "auto")]); }
     else if (v && v.why === "blind") { h = "画面被拉长过，看不出从哪开始"; t = row(v.p.y0) + "往下有放大 ×" + fx(v.p.k) + (v.rival ? "（也可能是 ×" + fx(v.rival) + "）" : "") + " 的痕迹。再往上太光滑，就算拉过也留不下痕迹。可能只拉了下半截，也可能整张都拉高了。"; acts.push(["按只拉了下半截还原", () => use(v.p, "auto")], ["按整张拉高还原", () => use({ y0: 1, y1: S.H, k: v.p.k, ramp: 0, kx: 1 }, "auto")]); }
     else if (v && v.whole) { h = "整张图被拉高过"; t = "从上到下都有放大的痕迹，不是只拉下半截。读数大约 ×" + fx(v.whole) + "，不太稳，最好框一个圆的或方的东西核对。改过画面比例，或者相机、软件自己处理过，也会这样。"; acts.push(["按整张拉高还原", () => use({ y0: 1, y1: S.H, k: v.whole, ramp: 0, kx: 1 }, "auto")]); }
-    else if (v && v.p) { h = "有点像拉过，但证据不够"; t = "只有一点痕迹，读出来是 ×" + fx(v.p.k) + (v.rival ? " 或 ×" + fx(v.rival) : "") + (v.why === "objection" ? "，可是按这个还原会把画面里的直线弄弯" : "") + "。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
+    else if (v && v.p && v.why === "weak" && v.from[0] === "shake") { h = "有点像拉过，但证据不够"; t = "画面跟着镜头晃的时候，" + row(v.p.y0) + "往下晃得更厉害，像是拉长了 ×" + fx(v.p.k) + "。可是画面里有远有近，镜头又在走动，近处本来也会这样。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
+    else if (v && v.p) { h = "有点像拉过，但证据不够"; t = "只有一点痕迹，读出来是 ×" + fx(v.p.k) + (v.rival ? " 或 ×" + fx(v.rival) : "") + (v.why === "objection" ? { lines: "，可是按这个还原会把画面里的直线弄弯", repeat: "，可是按这个还原，等距的东西反而不等距了", shake: "，可是按这个还原，画面跟着镜头晃的样子反而不对了" }[v.against[0]] : "") + "。自己量一处再下结论。"; acts.push(["按 ×" + fx(v.p.k) + " 看看", () => use(v.p, "auto")]); }
     else { h = "看不出来"; t = "这不等于没拉过。" + advice(); }
     return { h, t, acts, busy: busy && !(v && v.state === "stretched") };
   }
   const WIDTHS = [540, 640, 720, 750, 828, 1080, 1125, 1170, 1179, 1242, 1284, 1290, 1280, 1440];
   function advice() {
-    const i = S.info, clue = S.kind === "video" ? "视频压得太狠，像素里的痕迹留不下来。" : i && i.quality && i.quality < 72 ? "这个文件压得太狠（保存质量约 " + i.quality + "），像素里的痕迹留不下来，能找到更早的文件最好。" : WIDTHS.includes(S.W) ? "图宽正好 " + S.W + "，多半被平台缩小过，像素里的痕迹缩一次就没了，能找到原图最好。" : "";
+    const i = S.info, K = S.all.shake, clue = S.kind === "video" ? "从平台下载的视频多半压得太狠，像素里的痕迹留不下来。" + (K && K.why === "still" ? "镜头又没动，靠晃动也量不了。" : "靠晃动量的话，要手持拍的、背景大多不动的一段，可以换个位置再量一次。") : i && i.quality && i.quality < 72 ? "这个文件压得太狠（保存质量约 " + i.quality + "），像素里的痕迹留不下来，能找到更早的文件最好。" : WIDTHS.includes(S.W) ? "图宽正好 " + S.W + "，多半被平台缩小过，像素里的痕迹缩一次就没了，能找到原图最好。" : "";
     return clue + "画面里要是有本来是直的、方的、圆的或者等距的东西，用图下面的按钮自己量一处。";
   }
   /* one block per ruler: { id, name, read, tone, text, svg, use, show, more } */
@@ -162,14 +191,23 @@
     const A = S.all, T = A.trace, R = A.repeat, L = A.lines, v = A.verdict || {}, wait = n => S.steps && S.steps.includes(n), out = [], cur = S.by === "auto" ? v.from || [] : [];
     const put = o => out.push(Object.assign({ read: "没量到", tone: "none" }, o));
     if (S.kind === "none") return out;
-    if (S.kind === "video") put({ id: "trace", name: "像素暗纹", read: "不适用", text: "视频每一帧都压得很狠，这种痕迹留不下来。" });
-    else if (!T) put({ id: "trace", name: "像素暗纹", read: wait("trace") ? "正在量" : "–", text: "放大过的像素里会留下均匀的节拍。" });
+    const many = S.kind === "video" && T && T.frames ? "单看一帧看不清，所以把 " + T.frames + " 帧加起来看。" : "";
+    if (!T) put({ id: "trace", name: "像素暗纹", read: wait("trace") ? "正在量" : "–", text: S.kind === "video" ? "放大过的像素里会留下均匀的节拍。一帧里很淡，几十帧加起来就看得见。" : "放大过的像素里会留下均匀的节拍。" });
     else if (T.found) {
       const ok = T.clear, two = !T.sure && T.ranked && T.ranked[1] && Math.abs(T.ranked[1].s / T.k - 1) > 0.015, weak = ok ? "" : T.crushed ? "不过这个文件压得太狠，压缩自己也会造出类似的节拍，所以不作数。" : "不过它很弱，单凭这个不作数。";
       put({ id: "trace", name: "像素暗纹", read: "×" + fx(T.k) + (two ? " 或 ×" + fx(T.ranked[1].s) : ""), tone: ok ? "" : "none", on: cur.includes("trace"), svg: T.ramp > 0 ? graph(T) : beat(T), p: { y0: T.y0, y1: T.y1, k: T.k, ramp: T.ramp, curve: T.curve },
-        text: T.ramp > 0 ? "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按节拍重复，节拍的快慢就是倍数。" + (course(T) === "fade" ? "从" + row(T.y0) + "到" + row(T.y0 + T.ramp) + "，这个节拍一路在变，再往下就稳住了" : row(T.y0) + "往下，这个节拍一路在变") + "。跟着它一行一行往下读，就知道每一行拉长了多少" + (two ? "。不过有两种读法都说得通。" : "。") + weak : "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按固定节拍重复。" + row(T.y0) + (T.blind ? "往下有这种节拍，再往上太光滑，有没有都看不出来。" : "往下有这种节拍，往上没有。") + "节拍的快慢就是倍数" + (two ? "，这张图里有两种解释都说得通。" : "。") + weak });
-    } else if (T.whole && T.whole.sure) put({ id: "trace", name: "像素暗纹", read: "整张约 ×" + fx(T.whole.k), tone: "", text: "从第一行到最后一行都有同样的节拍，说明整张图在竖直方向放大过，不是只拉下半截。" });
-    else put({ id: "trace", name: "像素暗纹", text: (T.tooSmall ? "图太小了，数不出节拍。" : "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又缩小过、压得很狠、加过颗粒也会这样。") + (T.uniform && T.uniform.length ? "倒是看得出整张图等比例缩放过，这很常见，不算拉腿。" : "") });
+        text: many + (T.ramp > 0 ? "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按节拍重复，节拍的快慢就是倍数。" + (course(T) === "fade" ? "从" + row(T.y0) + "到" + row(T.y0 + T.ramp) + "，这个节拍一路在变，再往下就稳住了" : row(T.y0) + "往下，这个节拍一路在变") + "。跟着它一行一行往下读，就知道每一行拉长了多少" + (two ? "。不过有两种读法都说得通。" : "。") + weak : "把一行像素放大，新的行就得由旧的两行调出来，调的比例会按固定节拍重复。" + row(T.y0) + (T.blind ? "往下有这种节拍，再往上太光滑，有没有都看不出来。" : "往下有这种节拍，往上没有。") + "节拍的快慢就是倍数" + (two ? "，这里有两种解释都说得通。" : "。") + weak) });
+    } else if (T.whole && T.whole.sure) put({ id: "trace", name: "像素暗纹", read: "整张约 ×" + fx(T.whole.k), tone: "", text: many + "从第一行到最后一行都有同样的节拍，说明整个画面在竖直方向放大过，不是只拉下半截。" });
+    else put({ id: "trace", name: "像素暗纹", text: many + (T.few ? "没能连着看到几帧，这把尺子用不上。换个位置再量一次试试。" : T.tooSmall ? "画面太小了，数不出节拍。" : S.kind === "video" ? "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又被平台缩小过、压得很狠也会这样。滤镜要是一直跟着人动，也容易看漏。" : "没找到只在下半截出现的放大节拍。没拉过会这样，拉完又缩小过、压得很狠、加过颗粒也会这样。") + (T.uniform && T.uniform.length ? "倒是看得出整个画面等比例缩放过，这很常见，不算拉腿。" : "") });
+    if (S.kind === "video") {
+      const K = A.shake, lim = K && [1.08, 1.15, 1.3].find(k => clear(K.limit, k)), c = lim && clear(K.limit, lim), seen = K && K.tracks ? "跟着 " + K.tracks.toLocaleString("en") + " 个点看了 " + K.pairs + " 对画面，" : "";
+      if (!K) put({ id: "shake", name: "镜头晃动", read: wait("shake") ? "正在量" : "–", text: "手拿着拍，画面总在轻轻晃。被拉长的那一截，上下晃得也会更厉害。" });
+      else if (K.found) put({ id: "shake", name: "镜头晃动", read: "×" + fx(K.k), on: cur.includes("shake"), svg: sway(K, K), p: { y0: K.y0, y1: K.y1, k: K.k, ramp: K.ramp },
+        text: "手拿着拍，整个画面会一起轻轻晃。拉长过的那一截，上下晃的幅度也跟着变大，左右不变，光靠镜头动是晃不出这个样子的。" + seen + (K.ramp > 0 ? "从" + row(K.y0) + "起，越往下晃得越厉害，最多是本来的 " + fx(K.k) + " 倍。" : row(K.y0) + "往下，上下晃的幅度是本来的 " + fx(K.k) + " 倍。") + "视频压得再狠，这个也还在。" + (K.sure ? "" : "不过画面里有远有近，把握小一些。") });
+      else if (c) put({ id: "shake", name: "镜头晃动", read: lim < 1.2 ? "没变过" : "没大变化", tone: lim < 1.2 ? "good" : "none", svg: sway(K, null), text: seen + "从" + row(c[0]) + "到" + row(c[1]) + "，画面跟着镜头晃的幅度都对得上，这一段里没有哪一行开始拉长（超过 ×" + fx(lim) + " 会看出来）。" + (lim < 1.2 ? "" : "晃得比较轻，拉得少就看不出来。") });
+      else if (K.hint) put({ id: "shake", name: "镜头晃动", read: "像是 ×" + fx(K.k), svg: sway(K, K), text: seen + row(K.y0) + "往下，上下晃得更厉害，大约是本来的 " + fx(K.k) + " 倍。可是画面里有远有近，镜头又在走动，近处本来就会这样，分不清是不是拉过，所以不作数。" });
+      else put({ id: "shake", name: "镜头晃动", text: { none: "能跟住的点太少，画面太糊、太空，或者晃得太快。", still: "镜头几乎没动，像是架着拍的。没有晃动，这把尺子就用不上。", busy: "画面里在动的东西太多，分不清是镜头在晃还是东西在动。", depth: "下半截是晃得更厉害，可是画面里有远有近，镜头又在走动，近处本来就会这样，分不清是不是拉过。" }[K.why] || seen + "没看出哪一截上下晃得特别厉害。拉得很少，或者晃得太轻，也会这样。" });
+    }
     if (!R) put({ id: "repeat", name: "重复花纹", read: wait("repeat") ? "正在量" : "–", text: "砖缝、瓷砖、百叶、台阶，本来应该一样宽。" });
     else if (R.found) put({ id: "repeat", name: "重复花纹", read: "×" + fx(R.k), tone: R.sure ? "" : "none", on: cur.includes("repeat"), svg: spacing(R), show: true, p: { y0: R.y0, y1: S.H, k: R.k, ramp: R.ramp },
       text: "画面里有等距的东西。" + (R.ramp > 0 ? "从" + row(R.y0) + "起，间距越往下越大。" : row(R.y0) + "往下，间距突然变大。") + "看了 " + (R.wins + R.loses + Math.max(0, 0)) + " 条竖带，" + R.wins + " 条都这么说。镜头仰俯也会让间距变化，这部分已经扣掉。" + (R.sure ? "" : "不过换一种镜头角度也勉强说得通，把握不大。") });
@@ -186,7 +224,7 @@
     return out;
   }
   /* longest run of rows where nothing can start, if it says anything about the middle of the picture */
-  function clear(l) { if (!l || !l.length) return null; let best = null, a = null, z = null; for (const q of l.concat([{ k: 9, y: 9e9 }])) { if (q.k <= 1.08) { if (a == null) a = q.y; z = q.y; } else { if (a != null && (!best || z - a > best[1] - best[0])) best = [a, z]; a = null; } } return best && Math.min(best[1], 0.75 * S.H) - Math.max(best[0], 0.25 * S.H) > 0.12 * S.H ? best : null; }
+  function clear(l, top) { if (!l || !l.length) return null; let best = null, a = null, z = null; for (const q of l.concat([{ k: 9, y: 9e9 }])) { if (q.k <= (top || 1.08)) { if (a == null) a = q.y; z = q.y; } else { if (a != null && (!best || z - a > best[1] - best[0])) best = [a, z]; a = null; } } return best && Math.min(best[1], 0.75 * S.H) - Math.max(best[0], 0.25 * S.H) > 0.12 * S.H ? best : null; }
   /* small pictures made of the measured numbers themselves; drawn narrower on a phone, so that their words stay readable */
   const wide = () => $("rulers").clientWidth < 480 ? 350 : 640;
   function graph(T) {
@@ -196,6 +234,11 @@
   function beat(T) {
     if (!T.below) return ""; const W = wide(), H = 58, top = Math.max(60, ...T.below) * 1.05, path = (a, y) => a.map((v, i) => (i ? "L" : "M") + (96 + i * (W - 104) / 160).toFixed(1) + " " + (y - Math.min(1, Math.sqrt(v / top)) * (H - 14)).toFixed(1)).join(""), X = 96 + T.line * 320 * (W - 104) / 160, strip = (a, y, t, c) => '<path d="' + path(a, y) + '" fill="none" stroke="' + c + '" stroke-width="2"/><text x="0" y="' + (y - 4) + '">' + t + "</text>";
     return '<svg viewBox="0 0 ' + W + " " + (T.above ? 146 : 84) + '" role="img" aria-label="节拍强弱图：起点以下有一根尖峰，起点以上没有">' + (T.above ? strip(T.above, 58, "起点以上", "var(--soft)") : "") + strip(T.below, T.above ? 122 : 62, "起点以下", "var(--pencil)") + (T.sure ? '<text x="' + clamp(X, 170, W - 80).toFixed(0) + '" y="' + (T.above ? 142 : 82) + '" text-anchor="middle">尖峰的位置就是倍数</text>' : "") + "</svg>";
+  }
+  /* how far the points of every band of rows really moved up and down, against what the camera's movement asks for */
+  function sway(K, p) {
+    const q = (K.shape || []).filter(v => v[1] > 0.4 && v[1] < 2.4); if (q.length < 6) return ""; const W = wide(), H = 120, hi = Math.max(1.3, ...q.map(v => v[1])) * 1.03, lo = Math.min(0.85, ...q.map(v => v[1])), X = y => 46 + y / S.H * (W - 54), Y = s => H - 26 - (s - lo) / (hi - lo) * (H - 40), d = []; for (let y = 0; y <= S.H; y += S.H / 160) d.push((d.length ? "L" : "M") + X(y).toFixed(1) + " " + Y(p ? AF.scaleAt(Math.min(y, S.H - 1), p) : 1).toFixed(1));
+    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="从画面顶到底，上下晃动的幅度是本来的几倍"><path d="M46 ' + Y(1).toFixed(1) + "H" + (W - 8) + '" stroke="var(--line)" stroke-width="1.5"/><path d="' + d.join("") + '" fill="none" stroke="var(--pencil)" stroke-width="1.6"/>' + q.map(v => '<circle cx="' + X(v[0]).toFixed(1) + '" cy="' + Y(v[1]).toFixed(1) + '" r="3" fill="var(--pencil)"/>').join("") + '<text x="0" y="' + (Y(1) + 4).toFixed(0) + '">×1</text>' + (p ? '<text x="0" y="' + (Y(p.k) + 4).toFixed(0) + '">×' + fx(p.k) + "</text>" : "") + '<text x="46" y="' + (H - 4) + '">画面顶</text><text x="' + (W - 8) + '" y="' + (H - 4) + '" text-anchor="end">画面底</text></svg>';
   }
   function spacing(R) {
     if (!R.show || !R.show.length) return ""; const W = wide(), H = 120, pts = []; for (const c of R.show) for (let i = 1; i < c.ys.length; i++) pts.push([(c.ys[i] + c.ys[i - 1]) / 2, c.ys[i] - c.ys[i - 1], c]); const base = new Map(); for (const c of R.show) { const a = pts.filter(q => q[2] === c && q[0] < R.y0).map(q => q[1]).sort((p, q) => p - q); if (a.length > 1) base.set(c, a[a.length >> 1]); }
@@ -288,7 +331,7 @@
   function trim(b) { const o = S.crop || { x: 0, y: 0 }, c = { x: Math.round(o.x + b.x), y: Math.round(o.y + b.y), w: Math.round(b.w), h: Math.round(b.h) }; if (c.w < 120 || c.h < 160) return hint("这块太小了，量不出来。", true); S.crop = c; start(); hint("只留下了这一块。"); }
   function take(full, w, h, o) { S.full = full; S.FW = w; S.FH = h; S.crop = null; S.demo = false; Object.assign(S, o); start(); if (scrollY > 200) scrollTo({ top: 0, behavior: still.matches ? "auto" : "smooth" }); }
   const oops = t => { $("oops").textContent = t || ""; $("oops").hidden = !t; };
-  const stop = () => { film.pause(); if (film.src) { URL.revokeObjectURL(film.src); film.removeAttribute("src"); film.load(); } };
+  const stop = () => { if (S.rec) S.rec(); film.pause(); if (film.src) { URL.revokeObjectURL(film.src); film.removeAttribute("src"); film.load(); } };
   async function open(f) {
     if (!f) return; oops(""); const name = (f.name || "画面").replace(/\.[^.]+$/, "");
     if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name || "")) {
@@ -304,8 +347,8 @@
 
   /* ------------------------------------------------------------ video */
   const clock = t => { t = Math.max(0, t || 0); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); };
-  function bar() { const d = film.duration || 0; if (document.activeElement !== $("seek") || !film.paused) $("seek").value = d ? film.currentTime / d * 1000 : 0; $("timeTxt").textContent = clock(film.currentTime) + " / " + clock(d); $("playBtn").textContent = film.paused ? "播放" : "暂停"; }
-  film.addEventListener("seeked", () => { if (S.kind === "video") { shrink(); paint(); bar(); } }); for (const n of ["play", "pause", "loadeddata", "durationchange"]) film.addEventListener(n, bar); (function loop() { if (S.kind === "video" && !film.paused && !film.ended) { shrink(); paint(); bar(); } requestAnimationFrame(loop); })();
+  function bar() { const d = film.duration || 0; if (document.activeElement !== $("seek") || !film.paused) $("seek").value = d ? film.currentTime / d * 1000 : 0; $("timeTxt").textContent = clock(film.currentTime) + " / " + clock(d); $("playBtn").textContent = film.paused || S.watch ? "播放" : "暂停"; }
+  film.addEventListener("seeked", () => { if (S.kind === "video" && !S.watch) { shrink(); paint(); bar(); } }); for (const n of ["play", "pause", "loadeddata", "durationchange"]) film.addEventListener(n, bar); let shown = 0; (function loop(t) { if (S.kind === "video" && !S.watch && !film.paused && !film.ended && !(S.rec && t - shown < 200)) { shown = t; shrink(); paint(); bar(); } requestAnimationFrame(loop); })(0); // while recording, the screen can wait
   $("playBtn").onclick = () => { if (S.rec) return; if (film.paused) film.play().catch(() => {}); else film.pause(); }; $("seek").oninput = e => { if (!S.rec && film.duration) film.currentTime = e.target.value / 1000 * film.duration; }; $("againBtn").onclick = () => { film.pause(); shrink(); measure(); };
 
   /* ------------------------------------------------------------ saving */
@@ -327,11 +370,22 @@
     x.save(); x.translate(L, head + 40); x.imageSmoothingQuality = "high"; x.drawImage(S.pic, 0, 0, w1, H); x.translate(w1, 0); x.save(); x.scale(z, z); tape(x, tw / z, sc / z, "both", true); x.restore(); x.translate(tw, 0); restore(x, S.pic, { x: 0, y: 0, w: S.pic.width, h: S.pic.height }, scaled(S.p, S.ps), H / S.pic.height); x.restore();
     x.fillStyle = "#f3e6e8"; x.font = "500 26px " + F; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillText("用还原尺估计的，不是原片。", pad, c.height - 34); told(await save(await file(c, "image/jpeg", 0.92), label() + "-对比.jpg"));
   };
+  /* The film is played once, and every frame drawn again, restored, on a canvas of its own at the film's own size: the ones on
+     the screen are smaller. A computer that cannot keep up begins again one size down. */
   $("saveVid").onclick = () => {
-    const a = $("after"), say = t => { $("saveMsg").textContent = t; }; if (S.rec) return S.rec(); if (S.kind !== "video") return; if (!a.captureStream || !window.MediaRecorder) return say("这个浏览器录不了画面。桌面版 Chrome 或 Edge 可以。"); const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(m => MediaRecorder.isTypeSupported(m)); if (!mime) return say("这个浏览器没有能用的录制格式。");
-    if (S.view === "before") look("both"); const st = a.captureStream(30); try { const cs = film.captureStream || film.mozCaptureStream; if (cs) cs.call(film).getAudioTracks().forEach(t => st.addTrack(t)); } catch (e) { /* no sound then */ } let rec; const got = []; try { rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 8e6 }); } catch (e) { return say("录制没能开始：" + e.message); }
-    const end = () => { film.removeEventListener("ended", end); film.pause(); if (rec.state !== "inactive") rec.stop(); }; rec.ondataavailable = e => { if (e.data && e.data.size) got.push(e.data); }; rec.onstop = async () => { S.rec = null; $("saveVid").textContent = "录还原后的视频"; film.muted = true; told(got.length ? await save(new Blob(got, { type: mime.split(";")[0] }), label() + (/mp4/.test(mime) ? ".mp4" : ".webm")) : "none"); };
-    S.rec = end; $("saveVid").textContent = "停下并保存"; say("正在录，视频多长就录多久。录的时候别切走。"); film.addEventListener("ended", end); film.pause(); film.muted = false; const go = () => { film.removeEventListener("seeked", go); rec.start(250); film.play().catch(() => { film.muted = true; film.play(); }); }; if (film.currentTime < 0.05) go(); else { film.addEventListener("seeked", go); film.currentTime = 0; }
+    const say = t => { $("saveMsg").textContent = t; }; if (S.rec) return S.rec(); if (S.kind !== "video" || S.watch) return; if (!$("after").captureStream || !window.MediaRecorder) return say("这个浏览器录不了画面。桌面版 Chrome 或 Edge 可以。");
+    const mime = ["video/mp4;codecs=avc1.640033,mp4a.40.2", "video/mp4;codecs=avc1.640033,opus", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(m => MediaRecorder.isTypeSupported(m)); if (!mime) return say("这个浏览器没有能用的录制格式。");
+    const p = S.p, o = S.crop || { x: 0, y: 0 }, W = S.W, H = S.H, w = W / p.kx, h = AF.unmapY(H, p), raw = document.createElement("canvas"), xr = raw.getContext("2d"), even = v => 2 * Math.floor(v / 2); raw.width = W; raw.height = H; let sound = []; try { const f = film.captureStream || film.mozCaptureStream; if (f) sound = f.call(film).getAudioTracks(); } catch (e) { /* no sound then */ }
+    const roll = s => {
+      const c = document.createElement("canvas"), x = c.getContext("2d", { alpha: false }), got = []; let rec, on = true, drawn = 0, first = null; c.width = even(w * s); c.height = even(h * s); // H.264 wants even sizes
+      const st = c.captureStream(0), tr = st.getVideoTracks()[0], draw = () => { xr.drawImage(film, o.x, o.y, W, H, 0, 0, W, H); restore(x, raw, { x: 0, y: 0, w: W, h: H }, p, s); (tr.requestFrame ? tr : st).requestFrame(); }; for (const t of sound) st.addTrack(t);
+      try { rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: Math.round(clamp(c.width * c.height * 6, 4e6, 16e6)) }); } catch (e) { S.rec = null; tools(); return say("录制没能开始：" + e.message); }
+      const off = then => { if (!on) return; on = false; film.removeEventListener("ended", end); film.pause(); rec.onstop = then; if (rec.state !== "inactive") rec.stop(); else then(); }, end = () => off(async () => { S.rec = null; $("saveVid").textContent = "录还原后的视频"; film.muted = true; tools(); told(got.length ? await save(new Blob(got, { type: mime.split(";")[0] }), label() + (/mp4/.test(mime) ? ".mp4" : ".webm")) : "none"); });
+      const next = (now, m) => { if (!on) return; if (m) { drawn++; if (!first) first = m; else if (s > 0.5 && m.mediaTime - first.mediaTime > 1.2 && m.mediaTime - first.mediaTime < 2.4 && drawn < 0.7 * (m.presentedFrames - first.presentedFrames + 1)) return off(() => roll(s * 0.7)); } draw(); if (film.requestVideoFrameCallback) film.requestVideoFrameCallback(next); else requestAnimationFrame(() => next()); };
+      rec.ondataavailable = e => { if (e.data && e.data.size) got.push(e.data); }; rec.onerror = end; S.rec = end; $("saveVid").textContent = "停下并保存"; say("正在录，视频多长就录多久，大小 " + c.width + "×" + c.height + "。录的时候别切走。"); film.addEventListener("ended", end); film.pause(); film.muted = false; tools();
+      const go = () => { film.removeEventListener("seeked", go); if (!on) return; draw(); rec.start(250); next(); film.play().catch(() => { film.muted = true; film.play().catch(end); }); }; if (film.currentTime < 0.01) go(); else { film.addEventListener("seeked", go); film.currentTime = 0; }
+    };
+    roll(Math.min(1, Math.sqrt(2.6e6 / (w * h))));
   };
 
   /* ------------------------------------------------------------ the built-in example */
